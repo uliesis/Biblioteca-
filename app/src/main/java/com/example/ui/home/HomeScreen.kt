@@ -27,9 +27,9 @@ import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LargeFloatingActionButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -105,24 +105,30 @@ fun HomeScreen(
       )
     },
     floatingActionButton = {
-      LargeFloatingActionButton(
+      FloatingActionButton(
         onClick = onAddBookClick,
-        shape = RoundedCornerShape(28.dp),
+        shape = RoundedCornerShape(18.dp),
         containerColor = MaterialTheme.colorScheme.primary,
         contentColor = MaterialTheme.colorScheme.onPrimary,
-        modifier = Modifier.testTag("home_add_book_fab"),
+        modifier = Modifier.padding(bottom = 84.dp).testTag("home_add_book_fab"),
       ) {
         Icon(
           imageVector = Icons.Filled.Add,
           contentDescription = stringResource(R.string.action_add_book),
-          modifier = Modifier.size(32.dp),
+          modifier = Modifier.size(24.dp),
         )
       }
     },
   ) { innerPadding ->
     LazyColumn(
-      modifier = Modifier.fillMaxSize().padding(innerPadding),
-      contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 104.dp),
+      modifier = Modifier.fillMaxSize().padding(top = innerPadding.calculateTopPadding()),
+      contentPadding =
+        PaddingValues(
+          start = 16.dp,
+          end = 16.dp,
+          top = 8.dp,
+          bottom = innerPadding.calculateBottomPadding() + 168.dp,
+        ),
       verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
       // Status summary grid

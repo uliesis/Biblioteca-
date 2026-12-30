@@ -8,10 +8,15 @@ import com.example.data.local.Book
 import com.example.data.local.Chapter
 import com.example.data.repository.LibraryRepository
 import com.example.domain.model.BookProgress
+import com.example.domain.model.BookmarkSide
 import com.example.domain.model.EpubChapterEntry
 import com.example.domain.model.EpubSpineItem
+import com.example.domain.model.ReaderBookmark
+import com.example.domain.model.ReaderNavigationMode
 import com.example.domain.model.ReaderPosition
 import com.example.domain.model.ReaderSettings
+import java.util.UUID
+import kotlin.math.abs
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -42,8 +47,20 @@ data class EpubReaderUiState(
   val currentHtml: String = "",
   val currentHref: String = "",
   val settings: ReaderSettings = ReaderSettings(),
+  val isLandscape: Boolean = false,
+  val eInkMode: Boolean = false,
+  val bookmarks: List<ReaderBookmark> = emptyList(),
   val renderGeneration: Int = 0,
 ) {
+  val isTwoPageSpreadActive: Boolean
+    get() =
+      settings.navigationMode == ReaderNavigationMode.PAGED &&
+        settings.twoPageLandscape &&
+        isLandscape
+
+  val hasRightSpreadPage: Boolean
+    get() = isTwoPageSpreadActive && (currentPageIndex + 1 < totalPagesInChapter)
+
   val currentChapterTitle: String
     get() {
       val fromToc = tocEntries.firstOrNull { it.spineIndex == currentSpineIndex }?.title
@@ -66,6 +83,39 @@ data class EpubReaderUiState(
       } else {
         progress.percent
       }
+
+  /** Whether the single-page view currently matches a saved bookmark. */
+  val isSingleBookmarkActive: Boolean
+    get() = findMatchingBookmark(BookmarkSide.SINGLE) != null
+
+  /** Whether the left page of the two-page landscape spread has a saved bookmark. */
+  val isLeftBookmarkActive: Boolean
+    get() = isTwoPageSpreadActive && findMatchingBookmark(BookmarkSide.LEFT) != null
+
+  /** Whether the right page of the two-page landscape spread has a saved bookmark. */
+  val isRightBookmarkActive: Boolean
+    get() = hasRightSpreadPage && findMatchingBookmark(BookmarkSide.RIGHT) != null
+
+  fun findMatchingBookmark(side: BookmarkSide): ReaderBookmark? {
+    val isPaged = settings.navigationMode == ReaderNavigationMode.PAGED
+    val targetPage =
+      when (side) {
+        BookmarkSide.RIGHT -> currentPageIndex + 1
+        BookmarkSide.LEFT, BookmarkSide.SINGLE -> currentPageIndex
+      }
+    return bookmarks.firstOrNull { bm ->
+      if (bm.spineIndex != currentSpineIndex) return@firstOrNull false
+      if (isPaged) {
+        bm.pageIndex == targetPage
+      } else {
+        abs(bm.scrollOffsetY - currentScrollY) <= SCROLL_BOOKMARK_TOLERANCE_PX
+      }
+    }
+  }
+
+  companion object {
+    const val SCROLL_BOOKMARK_TOLERANCE_PX = 160
+  }
 }
 
 class EpubReaderViewModel(
@@ -103,6 +153,11 @@ class EpubReaderViewModel(
         if (changed && parsedEpub != null) {
           renderCurrentChapter(preserveOffset = true)
         }
+      }
+    }
+    viewModelScope.launch {
+      repository.observeBookBookmarks(bookId).collect { bookmarks ->
+        _uiState.update { it.copy(bookmarks = bookmarks) }
       }
     }
   }
@@ -169,6 +224,25 @@ class EpubReaderViewModel(
     persistPosition(startSpine, startScrollY, startPage, startAnchor)
   }
 
+  fun setLandscape(isLandscape: Boolean) {
+    val prev = _uiState.value
+    if (prev.isLandscape == isLandscape) return
+    val prevSpread = prev.isTwoPageSpreadActive
+    _uiState.update { it.copy(isLandscape = isLandscape) }
+    val nextSpread = _uiState.value.isTwoPageSpreadActive
+    if (prevSpread != nextSpread && parsedEpub != null) {
+      renderCurrentChapter(preserveOffset = true)
+    }
+  }
+
+  fun setEInkMode(enabled: Boolean) {
+    if (_uiState.value.eInkMode == enabled) return
+    _uiState.update { it.copy(eInkMode = enabled) }
+    if (parsedEpub != null) {
+      renderCurrentChapter(preserveOffset = true)
+    }
+  }
+
   fun readResourceBytes(path: String): ByteArray? = parsedEpub?.readResourceBytes(path)
 
   fun navigateToSpine(spineIndex: Int, anchor: String? = null) {
@@ -184,6 +258,83 @@ class EpubReaderViewModel(
     }
     renderCurrentChapter(preserveOffset = false)
     persistPosition(clamped, 0, 0, anchor)
+  }
+
+  fun jumpToBookmark(bookmark: ReaderBookmark, onSameChapterJump: (pageIndex: Int, scrollY: Int) -> Unit) {
+    val parsed = parsedEpub ?: return
+    val state = _uiState.value
+    val targetSpine = bookmark.spineIndex.coerceIn(0, parsed.metadata.spineItems.lastIndex)
+    val targetPage =
+      if (state.isTwoPageSpreadActive && bookmark.pageIndex % 2 != 0) {
+        (bookmark.pageIndex - 1).coerceAtLeast(0)
+      } else {
+        bookmark.pageIndex.coerceAtLeast(0)
+      }
+
+    if (targetSpine == state.currentSpineIndex) {
+      _uiState.update {
+        it.copy(
+          currentPageIndex = targetPage,
+          currentScrollY = bookmark.scrollOffsetY,
+          currentAnchor = null,
+        )
+      }
+      persistPosition(targetSpine, bookmark.scrollOffsetY, targetPage, null)
+      onSameChapterJump(targetPage, bookmark.scrollOffsetY)
+    } else {
+      _uiState.update {
+        it.copy(
+          currentSpineIndex = targetSpine,
+          currentAnchor = null,
+          currentScrollY = bookmark.scrollOffsetY,
+          currentPageIndex = targetPage,
+        )
+      }
+      renderCurrentChapter(preserveOffset = true)
+      persistPosition(targetSpine, bookmark.scrollOffsetY, targetPage, null)
+    }
+  }
+
+  fun toggleBookmark(side: BookmarkSide, onResult: (added: Boolean) -> Unit) {
+    val state = _uiState.value
+    if (side == BookmarkSide.RIGHT && !state.hasRightSpreadPage) return
+
+    val existing = state.findMatchingBookmark(side)
+    val updated =
+      if (existing != null) {
+        state.bookmarks.filterNot { it.id == existing.id }
+      } else {
+        val isPaged = state.settings.navigationMode == ReaderNavigationMode.PAGED
+        val pageIdx =
+          if (!isPaged) 0
+          else if (side == BookmarkSide.RIGHT) state.currentPageIndex + 1
+          else state.currentPageIndex
+        val newBookmark =
+          ReaderBookmark(
+            id = UUID.randomUUID().toString(),
+            spineIndex = state.currentSpineIndex,
+            pageIndex = pageIdx,
+            scrollOffsetY = if (isPaged) 0 else state.currentScrollY,
+            side = if (state.isTwoPageSpreadActive) side else BookmarkSide.SINGLE,
+            chapterTitle = state.currentChapterTitle,
+            createdAtMillis = System.currentTimeMillis(),
+          )
+        (state.bookmarks + newBookmark).sortedWith(
+          compareBy<ReaderBookmark> { it.spineIndex }
+            .thenBy { it.pageIndex }
+            .thenBy { it.scrollOffsetY }
+        )
+      }
+
+    _uiState.update { it.copy(bookmarks = updated) }
+    viewModelScope.launch { repository.saveBookBookmarks(bookId, updated) }
+    onResult(existing == null)
+  }
+
+  fun deleteBookmark(bookmarkId: String) {
+    val updated = _uiState.value.bookmarks.filterNot { it.id == bookmarkId }
+    _uiState.update { it.copy(bookmarks = updated) }
+    viewModelScope.launch { repository.saveBookBookmarks(bookId, updated) }
   }
 
   fun navigateByHref(rawHref: String): Boolean {
@@ -285,6 +436,8 @@ class EpubReaderViewModel(
         initialAnchor = state.currentAnchor,
         initialScrollY = if (preserveOffset) state.currentScrollY else 0,
         initialPageIndex = if (preserveOffset) state.currentPageIndex else 0,
+        isTwoPageSpread = state.isTwoPageSpreadActive,
+        eInkMode = state.eInkMode,
       )
     _uiState.update {
       it.copy(

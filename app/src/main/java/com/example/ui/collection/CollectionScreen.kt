@@ -1,6 +1,7 @@
 package com.example.ui.collection
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -30,9 +31,9 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LargeFloatingActionButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -63,6 +64,8 @@ import com.example.ui.components.EmptyStateView
 import com.example.ui.components.ExpressiveProgressBar
 import com.example.ui.components.StatusBadge
 import com.example.ui.components.localizedLabel
+import com.example.ui.theme.LocalEInkMode
+import com.example.ui.theme.LocalEInkMode
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -73,6 +76,7 @@ fun CollectionScreen(
   modifier: Modifier = Modifier,
 ) {
   val state by viewModel.uiState.collectAsStateWithLifecycle()
+  val eInkMode = LocalEInkMode.current
   val noSeriesLabel = stringResource(R.string.no_series)
   LaunchedEffect(noSeriesLabel) { viewModel.setNoSeriesLabel(noSeriesLabel) }
 
@@ -97,22 +101,22 @@ fun CollectionScreen(
       )
     },
     floatingActionButton = {
-      LargeFloatingActionButton(
+      FloatingActionButton(
         onClick = onAddBookClick,
-        shape = RoundedCornerShape(28.dp),
+        shape = RoundedCornerShape(18.dp),
         containerColor = MaterialTheme.colorScheme.primary,
         contentColor = MaterialTheme.colorScheme.onPrimary,
-        modifier = Modifier.testTag("collection_add_book_fab"),
+        modifier = Modifier.padding(bottom = 84.dp).testTag("collection_add_book_fab"),
       ) {
         Icon(
           imageVector = Icons.Filled.Add,
           contentDescription = stringResource(R.string.action_add_book),
-          modifier = Modifier.size(32.dp),
+          modifier = Modifier.size(24.dp),
         )
       }
     },
   ) { innerPadding ->
-    Column(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
+    Column(modifier = Modifier.fillMaxSize().padding(top = innerPadding.calculateTopPadding())) {
       // Search bar
       OutlinedTextField(
         value = state.query,
@@ -166,7 +170,12 @@ fun CollectionScreen(
       }
 
       if (state.tree.isEmpty()) {
-        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        Box(
+          modifier =
+            Modifier.fillMaxSize()
+              .padding(bottom = innerPadding.calculateBottomPadding() + 84.dp),
+          contentAlignment = Alignment.Center,
+        ) {
           EmptyStateView(
             title = stringResource(R.string.collection_empty_title),
             body = stringResource(R.string.collection_empty_body),
@@ -178,7 +187,13 @@ fun CollectionScreen(
       } else {
         LazyColumn(
           modifier = Modifier.fillMaxSize(),
-          contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 104.dp),
+          contentPadding =
+            PaddingValues(
+              start = 16.dp,
+              end = 16.dp,
+              top = 4.dp,
+              bottom = innerPadding.calculateBottomPadding() + 168.dp,
+            ),
           verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
           state.tree.forEach { publisherNode ->
@@ -205,7 +220,7 @@ fun CollectionScreen(
                       expanded = seriesExpanded,
                       onToggle = { collapsedSeries[seriesKey] = seriesExpanded },
                     )
-                    AnimatedVisibility(visible = seriesExpanded) {
+                    val seriesBooksContent: @Composable () -> Unit = {
                       Column(
                         modifier = Modifier.padding(start = 16.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -216,6 +231,13 @@ fun CollectionScreen(
                             onClick = { onBookClick(bookItem.book.id) },
                           )
                         }
+                      }
+                    }
+                    if (eInkMode) {
+                      if (seriesExpanded) seriesBooksContent()
+                    } else {
+                      AnimatedVisibility(visible = seriesExpanded) {
+                        seriesBooksContent()
                       }
                     }
                   }
@@ -235,10 +257,14 @@ private fun PublisherTreeHeader(
   expanded: Boolean,
   onToggle: () -> Unit,
 ) {
+  val eInkMode = LocalEInkMode.current
   Surface(
     modifier = Modifier.fillMaxWidth().clickable(onClick = onToggle),
     shape = RoundedCornerShape(18.dp),
-    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+    color =
+      if (eInkMode) MaterialTheme.colorScheme.surface
+      else MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+    border = if (eInkMode) BorderStroke(1.dp, MaterialTheme.colorScheme.outline) else null,
   ) {
     Row(
       modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),

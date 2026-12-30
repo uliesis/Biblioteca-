@@ -1,20 +1,23 @@
 package com.example
 
+import com.example.data.epub.EpubDrmProtectedException
 import com.example.data.epub.EpubParser
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.File
 import java.nio.charset.StandardCharsets
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
 
 class EpubParserTest {
 
   @Test
-  fun `parseMetadata extracts TOC order href anchor and spineIndex from test EPUB`() {
+  fun `parseMetadata extracts TOC order href anchor and spineIndex from EPUB 2`() {
     val epubBytes = buildMinimalEpub()
     val parser = EpubParser()
 
@@ -45,6 +48,46 @@ class EpubParserTest {
     assertEquals("Text/ch2.xhtml", ch2.href)
     assertEquals("top", ch2.anchor)
     assertEquals(1, ch2.spineIndex)
+  }
+
+  @Test
+  fun `parseMetadata parses pure EPUB 3 nav without NCX and reads spine HTML lazily`() {
+    val epubBytes = buildEpub3NavOnlyWithBomAndSpaces()
+    val tempFile = File.createTempFile("epub3_test_", ".epub")
+    try {
+      tempFile.writeBytes(epubBytes)
+      val parser = EpubParser()
+      val parsed = parser.loadFullBook(tempFile)
+      val metadata = parsed.metadata
+
+      assertTrue(metadata.hasToc)
+      assertEquals("Crónica EPUB 3", metadata.title)
+      assertEquals("Autora Tres", metadata.author)
+      assertEquals(2, metadata.spineItems.size)
+      assertEquals(2, metadata.tocEntries.size)
+      assertEquals("Prólogo", metadata.tocEntries[0].title)
+      assertEquals(0, metadata.tocEntries[0].spineIndex)
+      assertEquals("Capítulo Uno", metadata.tocEntries[1].title)
+      assertEquals("inicio", metadata.tocEntries[1].anchor)
+      assertEquals(1, metadata.tocEntries[1].spineIndex)
+
+      val html = parsed.readSpineHtml(1)
+      assertTrue(html.contains("Texto del capítulo uno"))
+    } finally {
+      tempFile.delete()
+    }
+  }
+
+  @Test
+  fun `parseMetadata throws EpubDrmProtectedException when Adobe DRM encryption xml is present`() {
+    val epubBytes = buildDrmProtectedEpub()
+    val parser = EpubParser()
+    try {
+      parser.parseMetadata(ByteArrayInputStream(epubBytes))
+      fail("Expected EpubDrmProtectedException")
+    } catch (_: EpubDrmProtectedException) {
+      // Expected
+    }
   }
 
   private fun buildMinimalEpub(): ByteArray {
@@ -122,6 +165,101 @@ class EpubParserTest {
       addEntry(
         "OEBPS/Text/ch2.xhtml",
         "<html><body><h1 id=\"top\">Capítulo 2</h1><p>Fin</p></body></html>",
+      )
+    }
+    return baos.toByteArray()
+  }
+
+  private fun buildEpub3NavOnlyWithBomAndSpaces(): ByteArray {
+    val baos = ByteArrayOutputStream()
+    ZipOutputStream(baos).use { zip ->
+      fun addEntry(name: String, content: String) {
+        zip.putNextEntry(ZipEntry(name))
+        zip.write(content.toByteArray(StandardCharsets.UTF_8))
+        zip.closeEntry()
+      }
+
+      addEntry("mimetype", "application/epub+zip")
+      addEntry(
+        "META-INF/container.xml",
+        "\uFEFF" +
+          """
+          <?xml version="1.0" encoding="UTF-8"?>
+          <container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+            <rootfiles>
+              <rootfile full-path="EPUB/package.opf" media-type="application/oebps-package+xml"/>
+            </rootfiles>
+          </container>
+          """.trimIndent(),
+      )
+      addEntry(
+        "EPUB/package.opf",
+        "\uFEFF" +
+          """
+          <?xml version="1.0" encoding="UTF-8"?>
+          <package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="uid">
+            <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+              <dc:title>Crónica EPUB 3</dc:title>
+              <dc:creator>Autora Tres</dc:creator>
+            </metadata>
+            <manifest>
+              <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
+              <item id="p1" href="text/prologo%20uno.xhtml" media-type="application/xhtml+xml"/>
+              <item id="c1" href="text/cap+1.xhtml" media-type="application/xhtml+xml"/>
+            </manifest>
+            <spine>
+              <itemref idref="p1"/>
+              <itemref idref="c1"/>
+            </spine>
+          </package>
+          """.trimIndent(),
+      )
+      addEntry(
+        "EPUB/nav.xhtml",
+        """
+        <html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops">
+          <body>
+            <nav epub:type="toc">
+              <ol>
+                <li><a href="text/prologo%20uno.xhtml">Prólogo</a></li>
+                <li><a href="text/cap+1.xhtml#inicio">Capítulo Uno</a></li>
+              </ol>
+            </nav>
+          </body>
+        </html>
+        """.trimIndent(),
+      )
+      addEntry(
+        "EPUB/text/prologo uno.xhtml",
+        "<html><body><h1>Prólogo</h1><p>Inicio</p></body></html>",
+      )
+      addEntry(
+        "EPUB/text/cap+1.xhtml",
+        "<html><body><h1 id=\"inicio\">Capítulo Uno</h1><p>Texto del capítulo uno</p></body></html>",
+      )
+    }
+    return baos.toByteArray()
+  }
+
+  private fun buildDrmProtectedEpub(): ByteArray {
+    val baos = ByteArrayOutputStream()
+    ZipOutputStream(baos).use { zip ->
+      fun addEntry(name: String, content: String) {
+        zip.putNextEntry(ZipEntry(name))
+        zip.write(content.toByteArray(StandardCharsets.UTF_8))
+        zip.closeEntry()
+      }
+      addEntry("mimetype", "application/epub+zip")
+      addEntry(
+        "META-INF/encryption.xml",
+        """
+        <encryption xmlns="urn:oasis:names:tc:opendocument:xmlns:container"
+                    xmlns:enc="http://www.w3.org/2001/04/xmlenc#">
+          <enc:EncryptedData>
+            <enc:EncryptionMethod Algorithm="http://www.w3.org/2001/04/xmlenc#aes128-cbc"/>
+          </enc:EncryptedData>
+        </encryption>
+        """.trimIndent(),
       )
     }
     return baos.toByteArray()

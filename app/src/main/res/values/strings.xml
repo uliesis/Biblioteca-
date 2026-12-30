@@ -154,6 +154,7 @@
     <string name="msg_epub_linked_chapters">EPUB vinculado (%1$d capítulos sincronizados)</string>
     <string name="msg_epub_removed">EPUB quitado (capítulos conservados)</string>
     <string name="msg_epub_error">No se pudo leer el archivo EPUB</string>
+    <string name="msg_epub_drm_error">Este archivo EPUB tiene protección DRM y no puede abrirse</string>
     <string name="msg_status_updated">Estado actualizado</string>
     <string name="msg_cover_found">Portada encontrada en Open Library</string>
     <string name="msg_cover_not_found">No se encontró portada</string>
@@ -222,6 +223,17 @@
     <string name="reader_no_epub">Este libro no tiene un archivo EPUB vinculado.</string>
     <string name="reader_file_missing">No se encontró el archivo EPUB local.</string>
     <string name="reader_page_counter">Página %1$d / %2$d</string>
+    <string name="reader_spread_counter">Páginas %1$d–%2$d / %3$d</string>
+    <string name="reader_two_page_landscape">Doble página en horizontal</string>
+    <string name="reader_two_page_landscape_desc">Muestra dos páginas como un libro abierto al girar en modo paginado.</string>
+    <string name="reader_bookmarks">Marcadores</string>
+    <string name="reader_bookmarks_empty">Aún no tienes marcadores en este libro. Toca la esquina superior derecha de una página para colocar el separador.</string>
+    <string name="reader_bookmark_added">Separador colocado</string>
+    <string name="reader_bookmark_removed">Separador quitado</string>
+    <string name="reader_bookmark_page_label">Página %1$d</string>
+    <string name="reader_bookmark_scroll_label">Posición guardada</string>
+    <string name="reader_bookmark_side_left">Página izquierda</string>
+    <string name="reader_bookmark_side_right">Página derecha</string>
 
     <!-- Settings Screen -->
     <string name="settings_title">Ajustes</string>
@@ -229,9 +241,31 @@
     <string name="settings_language_desc">Cambia entre español e inglés en toda la interfaz.</string>
     <string name="settings_lang_es">Español</string>
     <string name="settings_lang_en">English</string>
+    <string name="settings_eink_title">Modo E-Ink</string>
+    <string name="settings_eink_desc">Interfaz monocromática sin animaciones y con parpadeo de limpieza de pantalla. Las portadas y páginas del libro mantienen sus colores originales.</string>
+    <string name="settings_drive_title">Sincronización con Google Drive</string>
+    <string name="settings_drive_desc">Guarda y sincroniza tu biblioteca, progreso, marcadores y archivos EPUB en un espacio privado y oculto de tu Google Drive entre dispositivos.</string>
+    <string name="settings_drive_connected">Conectado a Google Drive (espacio privado)</string>
+    <string name="settings_drive_not_connected">Sin cuenta conectada</string>
+    <string name="settings_drive_last_sync">Última sincronización: %1$s</string>
+    <string name="settings_drive_never_synced">Aún no se ha sincronizado</string>
+    <string name="settings_drive_include_epubs">Sincronizar archivos EPUB</string>
+    <string name="settings_drive_include_epubs_desc">Sube y descarga automáticamente tus libros EPUB vinculados.</string>
+    <string name="settings_drive_connect_sync">Conectar y sincronizar</string>
+    <string name="settings_drive_sync_now">Sincronizar ahora</string>
+    <string name="settings_drive_disconnect">Desconectar cuenta</string>
+    <string name="settings_drive_phase_listing">Consultando espacio privado en Drive…</string>
+    <string name="settings_drive_phase_downloading_snapshot">Descargando respaldo de biblioteca…</string>
+    <string name="settings_drive_phase_uploading_epub">Subiendo EPUB (%1$d/%2$d): %3$s</string>
+    <string name="settings_drive_phase_downloading_epub">Descargando EPUB (%1$d/%2$d): %3$s</string>
+    <string name="settings_drive_phase_uploading_snapshot">Guardando cambios en Drive…</string>
+    <string name="settings_drive_sync_success">Sincronizado: %1$d libros (%2$d EPUB subidos, %3$d descargados)</string>
+    <string name="settings_drive_disconnected_msg">Cuenta de Google Drive desconectada</string>
+    <string name="settings_drive_error_generic">No se pudo sincronizar con Google Drive: %1$s</string>
+    <string name="settings_drive_error_reauth">La sesión de Google Drive expiró. Toca de nuevo para reconectar.</string>
     <string name="settings_reader_defaults">Preferencias globales del lector</string>
     <string name="settings_about">Acerca de Biblioteca</string>
-    <string name="settings_about_desc">100% local y sin conexión. Solo se conecta a Open Library cuando buscas libros o índices.</string>
+    <string name="settings_about_desc">Local y sin conexión por defecto. Solo usa internet al buscar en Open Library o al sincronizar con tu Google Drive privado.</string>
     <string name="msg_settings_saved">Preferencias guardadas</string>
 
     <!-- Content descriptions -->
@@ -240,4 +274,7 @@
     <string name="cd_chapter_checkbox">Marcar capítulo como terminado</string>
     <string name="cd_more_options">Más opciones</string>
     <string name="cd_open_epub">Abrir en el lector EPUB</string>
+    <string name="cd_bookmark_corner">Poner o quitar separador en esta página</string>
+    <string name="cd_bookmark_corner_left">Poner o quitar separador en página izquierda</string>
+    <string name="cd_bookmark_corner_right">Poner o quitar separador en página derecha</string>
 </resources>

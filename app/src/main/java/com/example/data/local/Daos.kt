@@ -14,6 +14,9 @@ interface BookDao {
   @Query("SELECT * FROM books ORDER BY title COLLATE NOCASE ASC")
   fun observeAllBooks(): Flow<List<Book>>
 
+  @Query("SELECT * FROM books ORDER BY title COLLATE NOCASE ASC")
+  suspend fun getAllBooks(): List<Book>
+
   @Query("SELECT * FROM books WHERE id = :bookId")
   fun observeBookById(bookId: Long): Flow<Book?>
 
@@ -50,6 +53,9 @@ interface BookDao {
 interface ChapterDao {
   @Query("SELECT * FROM chapters ORDER BY bookId ASC, position ASC")
   fun observeAllChapters(): Flow<List<Chapter>>
+
+  @Query("SELECT * FROM chapters ORDER BY bookId ASC, position ASC")
+  suspend fun getAllChapters(): List<Chapter>
 
   @Query("SELECT * FROM chapters WHERE bookId = :bookId ORDER BY position ASC")
   fun observeChaptersForBook(bookId: Long): Flow<List<Chapter>>
@@ -99,6 +105,9 @@ interface PublisherDao {
 
   @Query("SELECT * FROM publishers ORDER BY name COLLATE NOCASE ASC")
   fun observeAllPublishers(): Flow<List<Publisher>>
+
+  @Query("SELECT * FROM publishers ORDER BY name COLLATE NOCASE ASC")
+  suspend fun getAllPublishers(): List<Publisher>
 
   @Query("SELECT * FROM publishers WHERE name = :name")
   suspend fun getPublisherByName(name: String): Publisher?

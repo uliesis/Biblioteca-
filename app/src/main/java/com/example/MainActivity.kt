@@ -21,8 +21,12 @@ class MainActivity : ComponentActivity() {
         container.preferencesStore.language.collectAsStateWithLifecycle(
           initialValue = AppLanguage.ES
         )
+      val eInkMode by
+        container.preferencesStore.eInkMode.collectAsStateWithLifecycle(
+          initialValue = false
+        )
       ProvideLocalizedApp(language = language) {
-        BiblitecaTheme {
+        BiblitecaTheme(eInkMode = eInkMode) {
           BiblitecaAppRoot(container = container)
         }
       }

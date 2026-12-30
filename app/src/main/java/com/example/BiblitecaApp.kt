@@ -1,6 +1,9 @@
 package com.example
 
 import android.app.Application
+import com.example.data.drive.GoogleDriveAppDataClient
+import com.example.data.drive.GoogleDriveAuthManager
+import com.example.data.drive.GoogleDriveSyncManager
 import com.example.data.epub.EpubParser
 import com.example.data.epub.EpubStorageManager
 import com.example.data.local.BiblitecaDatabase
@@ -22,6 +25,19 @@ class AppContainer(app: Application) {
   val progressUseCase by lazy { BookProgressUseCase() }
   val chapterSyncUseCase by lazy { ChapterSyncUseCase() }
   val collectionTreeUseCase by lazy { CollectionTreeUseCase() }
+
+  val driveAuthManager by lazy { GoogleDriveAuthManager() }
+  private val driveAppDataClient by lazy { GoogleDriveAppDataClient() }
+  val driveSyncManager by lazy {
+    GoogleDriveSyncManager(
+      bookDao = database.bookDao(),
+      chapterDao = database.chapterDao(),
+      publisherDao = database.publisherDao(),
+      preferencesStore = preferencesStore,
+      epubStorage = epubStorage,
+      driveClient = driveAppDataClient,
+    )
+  }
 
   val repository by lazy {
     LibraryRepository(

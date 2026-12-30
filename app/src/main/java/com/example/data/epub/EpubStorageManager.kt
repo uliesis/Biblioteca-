@@ -47,6 +47,48 @@ class EpubStorageManager(private val context: Context) {
     }
   }
 
+  fun createTempDownloadFile(bookId: Long): File =
+    File(epubDir, "sync_dl_${bookId}_${System.nanoTime()}.epub.tmp")
+
+  /**
+   * Atomically moves a downloaded temporary EPUB file into the confined private epubs/ directory
+   * for [bookId], verifying canonical path confinement.
+   */
+  suspend fun installTempEpub(bookId: Long, tempFile: File): String =
+    withContext(Dispatchers.IO) {
+      val baseCanonical = epubDir.canonicalPath
+      val destination = targetFileFor(bookId)
+      val destCanonical = destination.canonicalPath
+      require(destCanonical.startsWith(baseCanonical + File.separator)) {
+        "Refusing EPUB write outside confined storage directory"
+      }
+      if (destination.exists()) destination.delete()
+      if (!tempFile.renameTo(destination)) {
+        tempFile.copyTo(destination, overwrite = true)
+        tempFile.delete()
+      }
+      destination.absolutePath
+    }
+
+  suspend fun computeSha256(localPath: String?): String? =
+    withContext(Dispatchers.IO) {
+      if (localPath.isNullOrBlank()) return@withContext null
+      val file = File(localPath)
+      if (!file.exists() || !file.isFile) return@withContext null
+      runCatching {
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+          val buf = ByteArray(32 * 1024)
+          while (true) {
+            val read = input.read(buf)
+            if (read <= 0) break
+            digest.update(buf, 0, read)
+          }
+        }
+        digest.digest().joinToString("") { "%02x".format(it) }
+      }.getOrNull()
+    }
+
   private fun resolveDisplayName(uri: Uri): String? =
     runCatching {
       context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)

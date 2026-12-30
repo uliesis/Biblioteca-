@@ -22,9 +22,9 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LargeFloatingActionButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -79,7 +79,12 @@ fun PublishersScreen(
   Box(modifier = modifier.fillMaxSize()) {
     Scaffold(
       containerColor = MaterialTheme.colorScheme.background,
-      snackbarHost = { SnackbarHost(snackbarHostState) },
+      snackbarHost = {
+        SnackbarHost(
+          hostState = snackbarHostState,
+          modifier = Modifier.padding(bottom = 84.dp),
+        )
+      },
       topBar = {
         TopAppBar(
           title = {
@@ -95,24 +100,24 @@ fun PublishersScreen(
         )
       },
       floatingActionButton = {
-        LargeFloatingActionButton(
+        FloatingActionButton(
           onClick = { showAddDialog = true },
-          shape = RoundedCornerShape(28.dp),
+          shape = RoundedCornerShape(18.dp),
           containerColor = MaterialTheme.colorScheme.primary,
           contentColor = MaterialTheme.colorScheme.onPrimary,
-          modifier = Modifier.testTag("publishers_add_fab"),
+          modifier = Modifier.padding(bottom = 84.dp).testTag("publishers_add_fab"),
         ) {
           Icon(
             imageVector = Icons.Filled.Add,
             contentDescription = stringResource(R.string.publishers_add),
-            modifier = Modifier.size(32.dp),
+            modifier = Modifier.size(24.dp),
           )
         }
       },
     ) { innerPadding ->
       if (state.publishers.isEmpty()) {
         Box(
-          modifier = Modifier.fillMaxSize().padding(innerPadding),
+          modifier = Modifier.fillMaxSize().padding(innerPadding).padding(bottom = 84.dp),
           contentAlignment = Alignment.Center,
         ) {
           EmptyStateView(
@@ -125,8 +130,14 @@ fun PublishersScreen(
         }
       } else {
         LazyColumn(
-          modifier = Modifier.fillMaxSize().padding(innerPadding),
-          contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 104.dp),
+          modifier = Modifier.fillMaxSize().padding(top = innerPadding.calculateTopPadding()),
+          contentPadding =
+            PaddingValues(
+              start = 16.dp,
+              end = 16.dp,
+              top = 8.dp,
+              bottom = innerPadding.calculateBottomPadding() + 168.dp,
+            ),
           verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
           items(state.publishers, key = { it.name }) { publisher ->

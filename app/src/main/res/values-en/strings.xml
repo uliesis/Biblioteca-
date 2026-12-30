@@ -154,6 +154,7 @@
     <string name="msg_epub_linked_chapters">EPUB linked (%1$d chapters synced)</string>
     <string name="msg_epub_removed">EPUB removed (chapters kept)</string>
     <string name="msg_epub_error">Could not read the EPUB file</string>
+    <string name="msg_epub_drm_error">This EPUB file is DRM-protected and cannot be opened</string>
     <string name="msg_status_updated">Status updated</string>
     <string name="msg_cover_found">Cover found on Open Library</string>
     <string name="msg_cover_not_found">No cover found</string>
@@ -222,6 +223,17 @@
     <string name="reader_no_epub">This book has no linked EPUB file.</string>
     <string name="reader_file_missing">Local EPUB file not found.</string>
     <string name="reader_page_counter">Page %1$d / %2$d</string>
+    <string name="reader_spread_counter">Pages %1$d–%2$d / %3$d</string>
+    <string name="reader_two_page_landscape">Two-page spread in landscape</string>
+    <string name="reader_two_page_landscape_desc">Shows two pages like an open book when rotated in paged mode.</string>
+    <string name="reader_bookmarks">Bookmarks</string>
+    <string name="reader_bookmarks_empty">No bookmarks in this book yet. Tap the top-right corner of a page to place a ribbon.</string>
+    <string name="reader_bookmark_added">Bookmark placed</string>
+    <string name="reader_bookmark_removed">Bookmark removed</string>
+    <string name="reader_bookmark_page_label">Page %1$d</string>
+    <string name="reader_bookmark_scroll_label">Saved position</string>
+    <string name="reader_bookmark_side_left">Left page</string>
+    <string name="reader_bookmark_side_right">Right page</string>
 
     <!-- Settings Screen -->
     <string name="settings_title">Settings</string>
@@ -229,9 +241,31 @@
     <string name="settings_language_desc">Switch between Spanish and English across the entire interface.</string>
     <string name="settings_lang_es">Español</string>
     <string name="settings_lang_en">English</string>
+    <string name="settings_eink_title">E-Ink mode</string>
+    <string name="settings_eink_desc">Monochrome interface without animations and with screen-refresh flash. Book covers and pages keep their original colors.</string>
+    <string name="settings_drive_title">Google Drive sync</string>
+    <string name="settings_drive_desc">Back up and sync your library, reading progress, bookmarks, and EPUB files across devices in a hidden private folder on your Google Drive.</string>
+    <string name="settings_drive_connected">Connected to Google Drive (private space)</string>
+    <string name="settings_drive_not_connected">No account connected</string>
+    <string name="settings_drive_last_sync">Last sync: %1$s</string>
+    <string name="settings_drive_never_synced">Not synced yet</string>
+    <string name="settings_drive_include_epubs">Sync EPUB files</string>
+    <string name="settings_drive_include_epubs_desc">Automatically upload and download your linked EPUB files.</string>
+    <string name="settings_drive_connect_sync">Connect &amp; sync</string>
+    <string name="settings_drive_sync_now">Sync now</string>
+    <string name="settings_drive_disconnect">Disconnect account</string>
+    <string name="settings_drive_phase_listing">Checking private Drive space…</string>
+    <string name="settings_drive_phase_downloading_snapshot">Downloading library backup…</string>
+    <string name="settings_drive_phase_uploading_epub">Uploading EPUB (%1$d/%2$d): %3$s</string>
+    <string name="settings_drive_phase_downloading_epub">Downloading EPUB (%1$d/%2$d): %3$s</string>
+    <string name="settings_drive_phase_uploading_snapshot">Saving library to Drive…</string>
+    <string name="settings_drive_sync_success">Synced: %1$d books (%2$d EPUBs uploaded, %3$d downloaded)</string>
+    <string name="settings_drive_disconnected_msg">Google Drive account disconnected</string>
+    <string name="settings_drive_error_generic">Could not sync with Google Drive: %1$s</string>
+    <string name="settings_drive_error_reauth">Google Drive authorization expired. Tap again to reconnect.</string>
     <string name="settings_reader_defaults">Global reader preferences</string>
     <string name="settings_about">About Biblioteca</string>
-    <string name="settings_about_desc">100% local and offline. Connects to Open Library only when searching for books or chapter lists.</string>
+    <string name="settings_about_desc">Offline-first by default. Connects to the internet only when searching Open Library or syncing with your private Google Drive.</string>
     <string name="msg_settings_saved">Preferences saved</string>
 
     <!-- Content descriptions -->
@@ -240,4 +274,7 @@
     <string name="cd_chapter_checkbox">Mark chapter as completed</string>
     <string name="cd_more_options">More options</string>
     <string name="cd_open_epub">Open in EPUB reader</string>
+    <string name="cd_bookmark_corner">Toggle bookmark on this page</string>
+    <string name="cd_bookmark_corner_left">Toggle bookmark on left page</string>
+    <string name="cd_bookmark_corner_right">Toggle bookmark on right page</string>
 </resources>

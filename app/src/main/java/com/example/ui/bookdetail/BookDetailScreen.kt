@@ -106,6 +106,7 @@ fun BookDetailScreen(
   val msgEpubLinked = stringResource(R.string.msg_epub_linked)
   val msgEpubRemoved = stringResource(R.string.msg_epub_removed)
   val msgEpubError = stringResource(R.string.msg_epub_error)
+  val msgEpubDrm = stringResource(R.string.msg_epub_drm_error)
   val msgChAdded = stringResource(R.string.msg_chapter_added)
   val msgChRenamed = stringResource(R.string.msg_chapter_renamed)
   val msgChDeleted = stringResource(R.string.msg_chapter_deleted)
@@ -132,7 +133,9 @@ fun BookDetailScreen(
               snackbarHostState.showSnackbar(message)
             }
           },
-          onError = { scope.launch { snackbarHostState.showSnackbar(msgEpubError) } },
+          onError = { isDrm ->
+            scope.launch { snackbarHostState.showSnackbar(if (isDrm) msgEpubDrm else msgEpubError) }
+          },
         )
       }
     }
@@ -238,7 +241,9 @@ fun BookDetailScreen(
                 scope.launch { snackbarHostState.showSnackbar(msgSaved) }
               }
             },
-            onPickEpub = { epubPickerLauncher.launch(arrayOf("application/epub+zip")) },
+            onPickEpub = {
+              epubPickerLauncher.launch(arrayOf("application/epub+zip", "application/octet-stream"))
+            },
             onRemoveEpub = { showRemoveEpubDialog = true },
             onOpenEpub = {
               val nextCh = state.progress.nextChapter

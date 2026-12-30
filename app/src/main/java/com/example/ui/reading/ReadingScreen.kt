@@ -79,7 +79,12 @@ fun ReadingScreen(
   Box(modifier = modifier.fillMaxSize()) {
     Scaffold(
       containerColor = MaterialTheme.colorScheme.background,
-      snackbarHost = { SnackbarHost(snackbarHostState) },
+      snackbarHost = {
+        SnackbarHost(
+          hostState = snackbarHostState,
+          modifier = Modifier.padding(bottom = 84.dp),
+        )
+      },
       topBar = {
         TopAppBar(
           title = {
@@ -95,7 +100,7 @@ fun ReadingScreen(
         )
       },
     ) { innerPadding ->
-      Column(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
+      Column(modifier = Modifier.fillMaxSize().padding(top = innerPadding.calculateTopPadding())) {
         // Filter toggle button
         Row(
           modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
@@ -120,7 +125,12 @@ fun ReadingScreen(
         }
 
         if (state.books.isEmpty()) {
-          Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+          Box(
+            modifier =
+              Modifier.fillMaxSize()
+                .padding(bottom = innerPadding.calculateBottomPadding() + 84.dp),
+            contentAlignment = Alignment.Center,
+          ) {
             EmptyStateView(
               title =
                 if (state.showAllReadings) stringResource(R.string.reading_empty_all_title)
@@ -140,7 +150,13 @@ fun ReadingScreen(
         } else {
           LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 32.dp),
+            contentPadding =
+              PaddingValues(
+                start = 16.dp,
+                end = 16.dp,
+                top = 8.dp,
+                bottom = innerPadding.calculateBottomPadding() + 116.dp,
+              ),
             verticalArrangement = Arrangement.spacedBy(14.dp),
           ) {
             items(state.books, key = { it.book.id }) { item ->

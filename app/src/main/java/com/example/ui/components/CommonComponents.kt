@@ -6,6 +6,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -44,8 +45,11 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -64,6 +68,8 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.local.ReadingStatus
+import com.example.ui.theme.LocalEInkMode
+import kotlinx.coroutines.delay
 
 @Composable
 fun BookCoverImage(
@@ -82,11 +88,13 @@ fun BookCoverImage(
         )
     )
 
+  val eInkMode = LocalEInkMode.current
   Surface(
     modifier = modifier.aspectRatio(0.68f),
     shape = shape,
-    tonalElevation = 2.dp,
-    shadowElevation = 2.dp,
+    border = if (eInkMode) BorderStroke(1.dp, MaterialTheme.colorScheme.outline) else null,
+    tonalElevation = if (eInkMode) 0.dp else 2.dp,
+    shadowElevation = if (eInkMode) 0.dp else 2.dp,
   ) {
     Box(
       modifier = Modifier.fillMaxSize().background(fallbackGradient),
@@ -183,19 +191,27 @@ fun ExpressiveProgressBar(
   percent: Int,
   modifier: Modifier = Modifier,
 ) {
-  val animated by
-    animateFloatAsState(
-      targetValue = (percent / 100f).coerceIn(0f, 1f),
-      animationSpec = spring(stiffness = 380f, dampingRatio = 0.85f),
-      label = "reading_progress",
-    )
+  val eInkMode = LocalEInkMode.current
+  val target = (percent / 100f).coerceIn(0f, 1f)
+  val progressValue =
+    if (eInkMode) {
+      target
+    } else {
+      val animated by
+        animateFloatAsState(
+          targetValue = target,
+          animationSpec = spring(stiffness = 380f, dampingRatio = 0.85f),
+          label = "reading_progress",
+        )
+      animated
+    }
   Row(
     modifier = modifier.fillMaxWidth(),
     verticalAlignment = Alignment.CenterVertically,
     horizontalArrangement = Arrangement.spacedBy(10.dp),
   ) {
     LinearProgressIndicator(
-      progress = { animated },
+      progress = { progressValue },
       modifier = Modifier.weight(1f).height(8.dp).clip(RoundedCornerShape(50)),
       color = MaterialTheme.colorScheme.primary,
       trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
@@ -210,22 +226,54 @@ fun ExpressiveProgressBar(
   }
 }
 
+/**
+ * Full-screen brief black -> white refresh flash simulating an E-Ink full-screen cleanse
+ * to eliminate display ghosting on E-Ink panels.
+ */
+@Composable
+fun EInkCleanseFlashOverlay(
+  triggerCount: Int,
+  enabled: Boolean,
+  modifier: Modifier = Modifier,
+) {
+  // 0 = idle, 1 = black flash, 2 = white flash
+  var phase by remember { mutableIntStateOf(0) }
+
+  LaunchedEffect(triggerCount, enabled) {
+    if (!enabled || triggerCount <= 0) {
+      phase = 0
+      return@LaunchedEffect
+    }
+    phase = 1
+    delay(75L)
+    phase = 2
+    delay(65L)
+    phase = 0
+  }
+
+  if (phase != 0) {
+    Box(
+      modifier =
+        modifier
+          .fillMaxSize()
+          .background(if (phase == 1) Color.Black else Color.White)
+          .testTag("eink_cleanse_flash"),
+    )
+  }
+}
+
 @Composable
 fun BlockingLoadingOverlay(
   visible: Boolean,
   message: String? = null,
   modifier: Modifier = Modifier,
 ) {
-  AnimatedVisibility(
-    visible = visible,
-    enter = fadeIn(),
-    exit = fadeOut(),
-    modifier = modifier,
-  ) {
+  val eInkMode = LocalEInkMode.current
+  val content: @Composable () -> Unit = {
     Box(
       modifier =
         Modifier.fillMaxSize()
-          .background(Color.Black.copy(alpha = 0.52f))
+          .background(Color.Black.copy(alpha = if (eInkMode) 0.35f else 0.52f))
           .clickable(
             interactionSource = remember { MutableInteractionSource() },
             indication = null,
@@ -237,8 +285,9 @@ fun BlockingLoadingOverlay(
       Surface(
         shape = RoundedCornerShape(28.dp),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        tonalElevation = 8.dp,
-        shadowElevation = 12.dp,
+        border = if (eInkMode) BorderStroke(1.5.dp, MaterialTheme.colorScheme.outline) else null,
+        tonalElevation = if (eInkMode) 0.dp else 8.dp,
+        shadowElevation = if (eInkMode) 0.dp else 12.dp,
       ) {
         Column(
           modifier = Modifier.padding(horizontal = 32.dp, vertical = 24.dp),
@@ -258,6 +307,21 @@ fun BlockingLoadingOverlay(
           )
         }
       }
+    }
+  }
+
+  if (eInkMode) {
+    if (visible) {
+      Box(modifier = modifier) { content() }
+    }
+  } else {
+    AnimatedVisibility(
+      visible = visible,
+      enter = fadeIn(),
+      exit = fadeOut(),
+      modifier = modifier,
+    ) {
+      content()
     }
   }
 }

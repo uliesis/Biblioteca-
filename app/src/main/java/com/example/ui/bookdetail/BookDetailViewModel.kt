@@ -274,7 +274,7 @@ class BookDetailViewModel(
     }
   }
 
-  fun linkEpubUri(uri: Uri, onSuccess: (Int) -> Unit, onError: () -> Unit) {
+  fun linkEpubUri(uri: Uri, onSuccess: (Int) -> Unit, onError: (isDrm: Boolean) -> Unit) {
     val bookId = _uiState.value.form.id
     if (bookId == 0L) return
     viewModelScope.launch {
@@ -282,8 +282,8 @@ class BookDetailViewModel(
       try {
         val syncedCount = repository.linkEpub(bookId, uri)
         onSuccess(syncedCount)
-      } catch (_: Exception) {
-        onError()
+      } catch (e: Exception) {
+        onError(e is com.example.data.epub.EpubDrmProtectedException)
       } finally {
         _uiState.update { it.copy(loading = LoadingKind.None) }
       }

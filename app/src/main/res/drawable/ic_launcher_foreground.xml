@@ -1,8 +1,27 @@
 <?xml version="1.0" encoding="utf-8"?>
-<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
-    <item
-        android:width="66dp"
-        android:height="66dp"
-        android:drawable="@drawable/ic_bibliteca_fg_art"
-        android:gravity="center" />
-</layer-list>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Left open page -->
+    <path
+        android:fillColor="#F4F4F4"
+        android:pathData="M26.5,30.8 Q40.2,33.3 53.1,37.8 L53.1,74.0 Q40.0,71.0 26.5,69.2 Z" />
+
+    <!-- Right open page -->
+    <path
+        android:fillColor="#F4F4F4"
+        android:pathData="M54.9,37.8 Q67.8,33.3 81.5,30.8 L81.5,69.2 Q68.0,71.0 54.9,74.0 Z" />
+
+    <!-- Outer book cover frame -->
+    <path
+        android:fillColor="#F4F4F4"
+        android:pathData="M22.5,34.4 L25.0,34.9 L25.0,70.9 Q39.8,72.9 54.0,75.8 Q68.2,72.9 83.0,70.9 L83.0,34.9 L85.5,34.4 L85.5,73.5 Q71.0,75.2 58.0,77.1 L57.2,78.4 L50.8,78.4 L50.0,77.1 Q37.0,75.2 22.5,73.5 Z" />
+
+    <!-- Red curved bookmark ribbon -->
+    <path
+        android:fillColor="#E12226"
+        android:pathData="M52.6,36.8 C54.8,34.9 57.6,34.9 59.3,37.1 C60.7,39.0 60.6,41.8 60.1,44.7 C59.7,47.3 59.9,49.8 61.3,52.2 L59.2,51.1 L58.0,53.3 C56.5,50.7 56.2,47.7 56.6,44.7 C57.0,42.0 57.0,39.6 55.6,38.0 C54.7,37.0 53.6,36.8 52.6,36.8 Z" />
+</vector>

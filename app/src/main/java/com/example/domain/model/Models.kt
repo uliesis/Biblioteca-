@@ -47,6 +47,28 @@ data class ReaderSettings(
   val theme: ReaderTheme = ReaderTheme.LIGHT,
   val navigationMode: ReaderNavigationMode = ReaderNavigationMode.SCROLL,
   val keepScreenOn: Boolean = false,
+  val twoPageLandscape: Boolean = true,
+)
+
+enum class BookmarkSide(val key: String) {
+  SINGLE("single"),
+  LEFT("left"),
+  RIGHT("right");
+
+  companion object {
+    fun fromKey(key: String?): BookmarkSide =
+      entries.firstOrNull { it.key.equals(key, ignoreCase = true) } ?: SINGLE
+  }
+}
+
+data class ReaderBookmark(
+  val id: String,
+  val spineIndex: Int,
+  val pageIndex: Int,
+  val scrollOffsetY: Int,
+  val side: BookmarkSide = BookmarkSide.SINGLE,
+  val chapterTitle: String = "",
+  val createdAtMillis: Long = System.currentTimeMillis(),
 )
 
 data class ReaderPosition(
