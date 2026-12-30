@@ -179,4 +179,51 @@ class ReaderFeaturesTest {
     assertTrue(sepiaEInkHtml.contains("#F3E8D2"))
     assertFalse(sepiaEInkHtml.contains("grayscale("))
   }
+
+  @Test
+  fun `EPUB WebView interception allows data URIs for loadDataWithBaseURL and blocks external hosts`() {
+    // Chromium loads loadDataWithBaseURL HTML via data:text/html;charset=utf-8;base64,... with null host
+    val dataDoc =
+      com.example.ui.reader.resolveEpubWebResource(
+        scheme = "data",
+        host = null,
+        encodedPath = null,
+        readResource = { null },
+      )
+    org.junit.Assert.assertNull(dataDoc)
+
+    val aboutBlank =
+      com.example.ui.reader.resolveEpubWebResource(
+        scheme = "about",
+        host = null,
+        encodedPath = "blank",
+        readResource = { null },
+      )
+    org.junit.Assert.assertNull(aboutBlank)
+
+    // Virtual host serves URL-decoded internal EPUB assets
+    var requestedPath: String? = null
+    val internalImage =
+      com.example.ui.reader.resolveEpubWebResource(
+        scheme = "https",
+        host = EpubHtmlRenderer.VIRTUAL_HOST,
+        encodedPath = "/OEBPS/Images/Cap%201.jpg",
+        readResource = { path ->
+          requestedPath = path
+          byteArrayOf(1, 2, 3)
+        },
+      )
+    assertEquals("OEBPS/Images/Cap 1.jpg", requestedPath)
+    org.junit.Assert.assertNotNull(internalImage)
+
+    // External hosts remain blocked
+    val external =
+      com.example.ui.reader.resolveEpubWebResource(
+        scheme = "https",
+        host = "example.com",
+        encodedPath = "/tracker.png",
+        readResource = { byteArrayOf(9) },
+      )
+    org.junit.Assert.assertNotNull(external)
+  }
 }

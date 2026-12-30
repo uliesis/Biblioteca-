@@ -74,6 +74,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -106,6 +107,8 @@ import com.example.ui.components.EmptyStateView
 import com.example.ui.components.findActivity
 import com.example.ui.theme.LocalEInkMode
 import java.io.ByteArrayInputStream
+import java.net.URLDecoder
+import java.nio.charset.StandardCharsets
 import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 
@@ -902,6 +905,13 @@ private fun EpubWebView(
   onEInkRefresh: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
+  val latestInterceptResource by rememberUpdatedState(onInterceptResource)
+  val latestInterceptLink by rememberUpdatedState(onInterceptLink)
+  val latestPositionChanged by rememberUpdatedState(onPositionChanged)
+  val latestChapterEnd by rememberUpdatedState(onChapterEnd)
+  val latestChapterBoundarySwipe by rememberUpdatedState(onChapterBoundarySwipe)
+  val latestEInkRefresh by rememberUpdatedState(onEInkRefresh)
+
   AndroidView(
     modifier = modifier.testTag("epub_webview"),
     factory = { ctx ->
@@ -918,22 +928,22 @@ private fun EpubWebView(
           object {
             @JavascriptInterface
             fun onPositionChanged(scrollY: Int, pageIndex: Int, totalPages: Int) {
-              post { onPositionChanged(scrollY, pageIndex, totalPages) }
+              post { latestPositionChanged(scrollY, pageIndex, totalPages) }
             }
 
             @JavascriptInterface
             fun onChapterEndReached() {
-              post { onChapterEnd() }
+              post { latestChapterEnd() }
             }
 
             @JavascriptInterface
             fun onChapterBoundarySwipe(direction: Int) {
-              post { onChapterBoundarySwipe(direction) }
+              post { latestChapterBoundarySwipe(direction) }
             }
 
             @JavascriptInterface
             fun onEInkRefresh() {
-              post { onEInkRefresh() }
+              post { latestEInkRefresh() }
             }
           },
           "BiblitecaBridge",
@@ -946,15 +956,11 @@ private fun EpubWebView(
               request: WebResourceRequest?,
             ): WebResourceResponse? {
               val uri = request?.url ?: return null
-              if (uri.host != EpubHtmlRenderer.VIRTUAL_HOST) {
-                return WebResourceResponse("text/plain", "UTF-8", 404, "Blocked", emptyMap(), ByteArrayInputStream(ByteArray(0)))
-              }
-              val path = uri.path.orEmpty().removePrefix("/")
-              val bytes = onInterceptResource(path) ?: return null
-              return WebResourceResponse(
-                EpubParser.guessMimeType(path),
-                "UTF-8",
-                ByteArrayInputStream(bytes),
+              return resolveEpubWebResource(
+                scheme = uri.scheme,
+                host = uri.host,
+                encodedPath = uri.encodedPath ?: uri.path,
+                readResource = { path -> latestInterceptResource(path) },
               )
             }
 
@@ -964,9 +970,12 @@ private fun EpubWebView(
             ): Boolean {
               val uri = request?.url ?: return false
               if (uri.host == EpubHtmlRenderer.VIRTUAL_HOST) {
-                val relative = uri.path.orEmpty().removePrefix("/") +
-                  (uri.fragment?.let { "#$it" }.orEmpty())
-                return onInterceptLink(relative)
+                val rawPath = uri.path.orEmpty().removePrefix("/")
+                val decodedPath =
+                  runCatching { URLDecoder.decode(rawPath, StandardCharsets.UTF_8.name()) }
+                    .getOrDefault(rawPath)
+                val relative = decodedPath + (uri.fragment?.let { "#$it" }.orEmpty())
+                return latestInterceptLink(relative)
               }
               return true
             }
@@ -981,6 +990,57 @@ private fun EpubWebView(
         webView.loadDataWithBaseURL(baseUrl, html, "text/html", "UTF-8", null)
       }
     },
+  )
+}
+
+/**
+ * Resolves WebView requests for the offline EPUB reader:
+ * - Allows `data:`, `about:`, and `blob:` URIs (required by Chromium WebView's
+ *   `loadDataWithBaseURL` HTML document load and inline base64 EPUB assets).
+ * - Serves EPUB-internal resources from the virtual host [EpubHtmlRenderer.VIRTUAL_HOST].
+ * - Blocks all external network/file requests with HTTP 404.
+ */
+internal fun resolveEpubWebResource(
+  scheme: String?,
+  host: String?,
+  encodedPath: String?,
+  readResource: (String) -> ByteArray?,
+): WebResourceResponse? {
+  val normalizedScheme = scheme?.lowercase()
+  if (normalizedScheme == "data" || normalizedScheme == "about" || normalizedScheme == "blob") {
+    return null
+  }
+  if (host != EpubHtmlRenderer.VIRTUAL_HOST) {
+    return WebResourceResponse(
+      "text/plain",
+      "UTF-8",
+      404,
+      "Blocked",
+      emptyMap(),
+      ByteArrayInputStream(ByteArray(0)),
+    )
+  }
+  val rawPath = encodedPath.orEmpty().removePrefix("/")
+  val decodedPath =
+    runCatching { URLDecoder.decode(rawPath, StandardCharsets.UTF_8.name()) }.getOrDefault(rawPath)
+  val bytes = readResource(decodedPath) ?: readResource(rawPath)
+  if (bytes == null) {
+    return WebResourceResponse(
+      "text/plain",
+      "UTF-8",
+      404,
+      "Not Found",
+      emptyMap(),
+      ByteArrayInputStream(ByteArray(0)),
+    )
+  }
+  return WebResourceResponse(
+    EpubParser.guessMimeType(decodedPath),
+    "UTF-8",
+    200,
+    "OK",
+    emptyMap(),
+    ByteArrayInputStream(bytes),
   )
 }
 
