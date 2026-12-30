@@ -1,6 +1,7 @@
 package com.example
 
 import android.os.Bundle
+import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -12,6 +13,19 @@ import com.example.ui.navigation.BiblitecaAppRoot
 import com.example.ui.theme.BiblitecaTheme
 
 class MainActivity : ComponentActivity() {
+  var readerKeyEventHandler: ((KeyEvent) -> Boolean)? = null
+
+  override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+    if (
+      (event.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN ||
+        event.keyCode == KeyEvent.KEYCODE_VOLUME_UP) &&
+      readerKeyEventHandler?.invoke(event) == true
+    ) {
+      return true
+    }
+    return super.dispatchKeyEvent(event)
+  }
+
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
     enableEdgeToEdge()

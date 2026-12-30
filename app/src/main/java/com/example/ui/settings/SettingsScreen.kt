@@ -63,6 +63,7 @@ import com.example.data.drive.DriveSyncPhase
 import com.example.domain.model.AppLanguage
 import com.example.domain.model.ReaderNavigationMode
 import com.example.domain.model.ReaderTheme
+import com.example.ui.components.ReaderFontFamilySelector
 import com.example.ui.components.findActivity
 import com.example.ui.theme.LocalEInkMode
 import java.text.SimpleDateFormat
@@ -420,6 +421,19 @@ fun SettingsScreen(
             Text(
               text = stringResource(R.string.settings_reader_defaults),
               style = MaterialTheme.typography.titleLarge,
+            )
+
+            Text(
+              text = stringResource(R.string.reader_font_family),
+              style = MaterialTheme.typography.labelLarge,
+            )
+            ReaderFontFamilySelector(
+              selected = reader.fontFamily,
+              onSelect = { family ->
+                viewModel.saveGlobalReaderSettings(reader.copy(fontFamily = family))
+                scope.launch { snackbarHostState.showSnackbar(savedMsg) }
+              },
+              tagPrefix = "settings",
             )
 
             Text(

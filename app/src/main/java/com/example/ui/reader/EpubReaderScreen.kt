@@ -1,6 +1,7 @@
 package com.example.ui.reader
 
 import android.annotation.SuppressLint
+import android.view.KeyEvent
 import android.view.WindowManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebResourceRequest
@@ -11,8 +12,13 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -21,6 +27,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -28,6 +35,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -56,7 +64,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.PrimaryTabRow
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -93,7 +100,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.MainActivity
 import com.example.R
 import com.example.data.epub.EpubParser
 import com.example.domain.model.BookmarkSide
@@ -104,7 +115,9 @@ import com.example.domain.model.ReaderTheme
 import com.example.ui.components.BlockingLoadingOverlay
 import com.example.ui.components.EInkCleanseFlashOverlay
 import com.example.ui.components.EmptyStateView
+import com.example.ui.components.ReaderFontFamilySelector
 import com.example.ui.components.findActivity
+import com.example.ui.components.readBundledReaderFontBytes
 import com.example.ui.theme.LocalEInkMode
 import java.io.ByteArrayInputStream
 import java.net.URLDecoder
@@ -129,6 +142,7 @@ fun EpubReaderScreen(
   val scope = rememberCoroutineScope()
   val context = LocalContext.current
 
+  var chromeVisible by remember { mutableStateOf(false) }
   var showNavigationSheet by remember { mutableStateOf(false) }
   var navigationSheetTab by remember { mutableIntStateOf(0) } // 0 = TOC, 1 = Bookmarks
   var showSettingsSheet by remember { mutableStateOf(false) }
@@ -159,6 +173,30 @@ fun EpubReaderScreen(
   val bookmarkAddedMsg = stringResource(R.string.reader_bookmark_added)
   val bookmarkRemovedMsg = stringResource(R.string.reader_bookmark_removed)
 
+  val showChrome = chromeVisible || state.error != ReaderError.None
+  val showSystemBars = showChrome || showNavigationSheet || showSettingsSheet
+
+  // Toggle immersive full-screen system bars cleanly without resizing the WebView
+  LaunchedEffect(showSystemBars) {
+    val window = context.findActivity()?.window ?: return@LaunchedEffect
+    val controller = WindowCompat.getInsetsController(window, window.decorView)
+    controller.systemBarsBehavior =
+      WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+    if (showSystemBars) {
+      controller.show(WindowInsetsCompat.Type.systemBars())
+    } else {
+      controller.hide(WindowInsetsCompat.Type.systemBars())
+    }
+  }
+
+  DisposableEffect(Unit) {
+    onDispose {
+      val window = context.findActivity()?.window ?: return@onDispose
+      WindowCompat.getInsetsController(window, window.decorView)
+        .show(WindowInsetsCompat.Type.systemBars())
+    }
+  }
+
   // Keep screen on while reading if enabled
   DisposableEffect(state.settings.keepScreenOn) {
     val window = context.findActivity()?.window
@@ -188,12 +226,279 @@ fun EpubReaderScreen(
 
   val pageStep = if (state.isTwoPageSpreadActive) 2 else 1
 
-  Box(modifier = modifier.fillMaxSize()) {
-    Scaffold(
-      containerColor = readerBg,
-      snackbarHost = { SnackbarHost(snackbarHostState) },
-      topBar = {
-        Column {
+  val navigateForward: () -> Unit = {
+    val wv = webViewRef
+    if (wv != null) {
+      val js =
+        if (state.settings.navigationMode == ReaderNavigationMode.PAGED) {
+          "window.biblitecaNextPage()"
+        } else {
+          "window.biblitecaScrollPageDown()"
+        }
+      wv.evaluateJavascript(js) { result ->
+        if (result != "true") {
+          viewModel.goNextChapter()
+        }
+      }
+    } else {
+      viewModel.goNextChapter()
+    }
+  }
+
+  val navigateBackward: () -> Unit = {
+    val wv = webViewRef
+    if (wv != null) {
+      val js =
+        if (state.settings.navigationMode == ReaderNavigationMode.PAGED) {
+          "window.biblitecaPrevPage()"
+        } else {
+          "window.biblitecaScrollPageUp()"
+        }
+      wv.evaluateJavascript(js) { result ->
+        if (result != "true") {
+          viewModel.goPreviousChapter()
+        }
+      }
+    } else {
+      viewModel.goPreviousChapter()
+    }
+  }
+
+  val latestNavigateForward by rememberUpdatedState(navigateForward)
+  val latestNavigateBackward by rememberUpdatedState(navigateBackward)
+  val latestCanUseVolumeKeys by
+    rememberUpdatedState(
+      state.error == ReaderError.None && !showNavigationSheet && !showSettingsSheet && !state.isLoading
+    )
+
+  // Hardware Volume Down = next page, Volume Up = previous page while reading
+  DisposableEffect(context) {
+    val activity = context.findActivity() as? MainActivity
+    activity?.readerKeyEventHandler = { event ->
+      if (!latestCanUseVolumeKeys) {
+        false
+      } else {
+        when (event.keyCode) {
+          KeyEvent.KEYCODE_VOLUME_DOWN -> {
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+              chromeVisible = false
+              latestNavigateForward()
+            }
+            true
+          }
+          KeyEvent.KEYCODE_VOLUME_UP -> {
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+              chromeVisible = false
+              latestNavigateBackward()
+            }
+            true
+          }
+          else -> false
+        }
+      }
+    }
+    onDispose {
+      activity?.readerKeyEventHandler = null
+    }
+  }
+
+  Box(modifier = modifier.fillMaxSize().background(readerBg)) {
+    // Full-screen reading canvas (never resized when toggling chrome to prevent re-pagination jumps)
+    BoxWithConstraints(modifier = Modifier.fillMaxSize().displayCutoutPadding()) {
+      val isLandscape = maxWidth > maxHeight
+      val pageAreaHeight = maxHeight
+
+      LaunchedEffect(isLandscape) {
+        viewModel.setLandscape(isLandscape)
+      }
+
+      when (state.error) {
+        ReaderError.NoEpubLinked ->
+          EmptyStateView(
+            title = stringResource(R.string.reader_title),
+            body = stringResource(R.string.reader_no_epub),
+            actionLabel = stringResource(R.string.action_back),
+            onAction = onBack,
+          )
+        ReaderError.FileMissing ->
+          EmptyStateView(
+            title = stringResource(R.string.reader_title),
+            body = stringResource(R.string.reader_file_missing),
+            actionLabel = stringResource(R.string.action_back),
+            onAction = onBack,
+          )
+        ReaderError.ParseFailed ->
+          EmptyStateView(
+            title = stringResource(R.string.reader_title),
+            body = stringResource(R.string.msg_epub_error),
+            actionLabel = stringResource(R.string.action_back),
+            onAction = onBack,
+          )
+        ReaderError.None -> {
+          if (state.currentHtml.isNotEmpty()) {
+            EpubWebView(
+              html = state.currentHtml,
+              baseUrl = EpubHtmlRenderer.buildBaseUrl(state.currentHref),
+              generation = state.renderGeneration,
+              lastRenderedGen = lastRenderedGen,
+              onRenderedGen = { lastRenderedGen = it },
+              onWebViewReady = { webViewRef = it },
+              onInterceptResource = { path -> viewModel.readResourceBytes(path) },
+              onInterceptLink = { href -> viewModel.navigateByHref(href) },
+              onPositionChanged = { y, p, total -> viewModel.onPositionChanged(y, p, total) },
+              onChapterEnd = {
+                viewModel.onChapterEndReached { title ->
+                  scope.launch {
+                    snackbarHostState.showSnackbar("$chapterDoneMsg: $title")
+                  }
+                }
+              },
+              onChapterBoundarySwipe = { dir ->
+                if (dir > 0) viewModel.goNextChapter() else viewModel.goPreviousChapter()
+              },
+              onTapZone = { zone ->
+                when (zone) {
+                  "center" -> chromeVisible = !chromeVisible
+                  "right" -> {
+                    chromeVisible = false
+                    navigateForward()
+                  }
+                  "left" -> {
+                    chromeVisible = false
+                    navigateBackward()
+                  }
+                }
+              },
+              onEInkRefresh = {
+                if (eInkMode) {
+                  eInkFlashTrigger++
+                }
+              },
+              modifier = Modifier.fillMaxSize(),
+            )
+
+            // Bookmark ribbons & corner touch zones overlaid ONLY on the reading page area
+            if (state.isTwoPageSpreadActive) {
+              val leftDesc = stringResource(R.string.cd_bookmark_corner_left)
+              val rightDesc = stringResource(R.string.cd_bookmark_corner_right)
+
+              // Full-height red ribbon on left side of central spine
+              AnimatedBookmarkRibbon(
+                visible = state.isLeftBookmarkActive,
+                ribbonWidth = 20.dp,
+                ribbonHeight = (pageAreaHeight * 0.96f).coerceAtLeast(120.dp),
+                modifier =
+                  Modifier.align(Alignment.TopCenter)
+                    .offset(x = (-12).dp)
+                    .testTag("reader_ribbon_left"),
+              )
+
+              // Full-height red ribbon on right side of central spine
+              AnimatedBookmarkRibbon(
+                visible = state.isRightBookmarkActive,
+                ribbonWidth = 20.dp,
+                ribbonHeight = (pageAreaHeight * 0.96f).coerceAtLeast(120.dp),
+                modifier =
+                  Modifier.align(Alignment.TopCenter)
+                    .offset(x = 12.dp)
+                    .testTag("reader_ribbon_right"),
+              )
+
+              // Top-left corner tap zone for left page
+              Box(
+                modifier =
+                  Modifier.align(Alignment.TopStart)
+                    .size(64.dp)
+                    .semantics { contentDescription = leftDesc }
+                    .clickable(
+                      interactionSource = remember { MutableInteractionSource() },
+                      indication = null,
+                      role = Role.Button,
+                    ) {
+                      viewModel.toggleBookmark(BookmarkSide.LEFT) { added ->
+                        scope.launch {
+                          snackbarHostState.showSnackbar(
+                            if (added) bookmarkAddedMsg else bookmarkRemovedMsg
+                          )
+                        }
+                      }
+                    }
+                    .testTag("reader_bookmark_corner_left"),
+              )
+
+              // Top-right corner tap zone for right page
+              if (state.hasRightSpreadPage) {
+                Box(
+                  modifier =
+                    Modifier.align(Alignment.TopEnd)
+                      .size(64.dp)
+                      .semantics { contentDescription = rightDesc }
+                      .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        role = Role.Button,
+                      ) {
+                        viewModel.toggleBookmark(BookmarkSide.RIGHT) { added ->
+                          scope.launch {
+                            snackbarHostState.showSnackbar(
+                              if (added) bookmarkAddedMsg else bookmarkRemovedMsg
+                            )
+                          }
+                        }
+                      }
+                      .testTag("reader_bookmark_corner_right"),
+                )
+              }
+            } else {
+              val singleDesc = stringResource(R.string.cd_bookmark_corner)
+
+              // Small animated red ribbon in top-right corner (portrait / single-page)
+              AnimatedBookmarkRibbon(
+                visible = state.isSingleBookmarkActive,
+                ribbonWidth = 22.dp,
+                ribbonHeight = 46.dp,
+                modifier =
+                  Modifier.align(Alignment.TopEnd)
+                    .padding(end = 18.dp)
+                    .testTag("reader_ribbon_single"),
+              )
+
+              // Top-right corner ONLY touch zone
+              Box(
+                modifier =
+                  Modifier.align(Alignment.TopEnd)
+                    .size(60.dp)
+                    .semantics { contentDescription = singleDesc }
+                    .clickable(
+                      interactionSource = remember { MutableInteractionSource() },
+                      indication = null,
+                      role = Role.Button,
+                    ) {
+                      viewModel.toggleBookmark(BookmarkSide.SINGLE) { added ->
+                        scope.launch {
+                          snackbarHostState.showSnackbar(
+                            if (added) bookmarkAddedMsg else bookmarkRemovedMsg
+                          )
+                        }
+                      }
+                    }
+                    .testTag("reader_bookmark_corner_single"),
+              )
+            }
+          }
+        }
+      }
+    }
+
+    // Overlaid Top Reader Bar (starts hidden, toggles on center tap)
+    val topBarContent: @Composable () -> Unit = {
+      Surface(
+        color = chromeBg,
+        tonalElevation = if (eInkMode) 0.dp else 3.dp,
+        shadowElevation = if (eInkMode) 0.dp else 4.dp,
+        modifier = Modifier.fillMaxWidth().testTag("reader_top_bar"),
+      ) {
+        Column(modifier = Modifier.fillMaxWidth().statusBarsPadding()) {
           TopAppBar(
             title = {
               Column {
@@ -287,297 +592,160 @@ fun EpubReaderScreen(
             },
             colors = TopAppBarDefaults.topAppBarColors(containerColor = chromeBg),
           )
-          if (eInkMode) {
-            HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outline)
-          }
+          HorizontalDivider(
+            thickness = 1.dp,
+            color =
+              if (eInkMode) MaterialTheme.colorScheme.outline
+              else chromeFg.copy(alpha = 0.12f),
+          )
         }
-      },
-      bottomBar = {
-        if (state.error == ReaderError.None && state.spineItems.isNotEmpty()) {
-          Surface(
-            color = chromeBg,
-            tonalElevation = if (eInkMode) 0.dp else 3.dp,
-            border = if (eInkMode) BorderStroke(1.dp, MaterialTheme.colorScheme.outline) else null,
-            modifier = Modifier.fillMaxWidth().navigationBarsPadding(),
-          ) {
-            Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
-              LinearProgressIndicator(
-                progress = { (state.displayProgressPercent / 100f).coerceIn(0f, 1f) },
-                modifier = Modifier.fillMaxWidth().height(5.dp),
-              )
-              Spacer(Modifier.height(6.dp))
-              Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-              ) {
-                IconButton(
-                  onClick = {
-                    if (state.settings.navigationMode == ReaderNavigationMode.PAGED &&
-                      state.currentPageIndex > 0
-                    ) {
-                      webViewRef?.evaluateJavascript("window.biblitecaPrevPage()", null)
-                    } else {
-                      viewModel.goPreviousChapter()
-                    }
-                  },
-                  enabled =
-                    state.currentSpineIndex > 0 ||
-                      (state.settings.navigationMode == ReaderNavigationMode.PAGED &&
-                        state.currentPageIndex > 0),
-                  modifier = Modifier.testTag("reader_prev_button"),
-                ) {
-                  Icon(
-                    Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = stringResource(R.string.reader_prev),
-                    tint = chromeFg,
-                  )
-                }
+      }
+    }
 
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                  Text(
-                    text =
-                      "${stringResource(R.string.reader_chapter_progress, state.currentSpineIndex + 1, state.spineItems.size)} · ${state.displayProgressPercent}%",
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = chromeFg,
-                  )
-                  val pageCounterContent: @Composable () -> Unit = {
-                    val pageLabel =
-                      if (state.hasRightSpreadPage) {
-                        stringResource(
-                          R.string.reader_spread_counter,
-                          state.currentPageIndex + 1,
-                          state.currentPageIndex + 2,
-                          state.totalPagesInChapter,
-                        )
-                      } else {
-                        stringResource(
-                          R.string.reader_page_counter,
-                          state.currentPageIndex + 1,
-                          state.totalPagesInChapter,
-                        )
-                      }
-                    Text(
-                      text = pageLabel,
-                      style = MaterialTheme.typography.labelSmall,
-                      color = chromeFg.copy(alpha = 0.72f),
+    if (eInkMode) {
+      if (showChrome) {
+        Box(modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth()) {
+          topBarContent()
+        }
+      }
+    } else {
+      AnimatedVisibility(
+        visible = showChrome,
+        enter = fadeIn() + slideInVertically { -it },
+        exit = fadeOut() + slideOutVertically { -it },
+        modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth(),
+      ) {
+        topBarContent()
+      }
+    }
+
+    // Overlaid Bottom Reader Progress Bar
+    val showBottomBar = showChrome && state.error == ReaderError.None && state.spineItems.isNotEmpty()
+    val bottomBarContent: @Composable () -> Unit = {
+      Surface(
+        color = chromeBg,
+        tonalElevation = if (eInkMode) 0.dp else 3.dp,
+        shadowElevation = if (eInkMode) 0.dp else 6.dp,
+        border = if (eInkMode) BorderStroke(1.dp, MaterialTheme.colorScheme.outline) else null,
+        modifier = Modifier.fillMaxWidth().testTag("reader_bottom_bar"),
+      ) {
+        Column(
+          modifier =
+            Modifier.fillMaxWidth()
+              .navigationBarsPadding()
+              .padding(horizontal = 16.dp, vertical = 10.dp),
+        ) {
+          LinearProgressIndicator(
+            progress = { (state.displayProgressPercent / 100f).coerceIn(0f, 1f) },
+            modifier = Modifier.fillMaxWidth().height(5.dp),
+          )
+          Spacer(Modifier.height(6.dp))
+          Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+          ) {
+            IconButton(
+              onClick = { navigateBackward() },
+              enabled =
+                state.currentSpineIndex > 0 ||
+                  (state.settings.navigationMode == ReaderNavigationMode.PAGED &&
+                    state.currentPageIndex > 0),
+              modifier = Modifier.testTag("reader_prev_button"),
+            ) {
+              Icon(
+                Icons.AutoMirrored.Filled.ArrowBack,
+                contentDescription = stringResource(R.string.reader_prev),
+                tint = chromeFg,
+              )
+            }
+
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+              Text(
+                text =
+                  "${stringResource(R.string.reader_chapter_progress, state.currentSpineIndex + 1, state.spineItems.size)} · ${state.displayProgressPercent}%",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = chromeFg,
+              )
+              val pageCounterContent: @Composable () -> Unit = {
+                val pageLabel =
+                  if (state.hasRightSpreadPage) {
+                    stringResource(
+                      R.string.reader_spread_counter,
+                      state.currentPageIndex + 1,
+                      state.currentPageIndex + 2,
+                      state.totalPagesInChapter,
+                    )
+                  } else {
+                    stringResource(
+                      R.string.reader_page_counter,
+                      state.currentPageIndex + 1,
+                      state.totalPagesInChapter,
                     )
                   }
-                  if (eInkMode) {
-                    if (state.settings.navigationMode == ReaderNavigationMode.PAGED) {
-                      pageCounterContent()
-                    }
-                  } else {
-                    AnimatedVisibility(
-                      visible = state.settings.navigationMode == ReaderNavigationMode.PAGED
-                    ) {
-                      pageCounterContent()
-                    }
-                  }
+                Text(
+                  text = pageLabel,
+                  style = MaterialTheme.typography.labelSmall,
+                  color = chromeFg.copy(alpha = 0.72f),
+                )
+              }
+              if (eInkMode) {
+                if (state.settings.navigationMode == ReaderNavigationMode.PAGED) {
+                  pageCounterContent()
                 }
-
-                IconButton(
-                  onClick = {
-                    if (state.settings.navigationMode == ReaderNavigationMode.PAGED &&
-                      state.currentPageIndex + pageStep < state.totalPagesInChapter
-                    ) {
-                      webViewRef?.evaluateJavascript("window.biblitecaNextPage()", null)
-                    } else {
-                      viewModel.goNextChapter()
-                    }
-                  },
-                  enabled =
-                    state.currentSpineIndex < state.spineItems.lastIndex ||
-                      (state.settings.navigationMode == ReaderNavigationMode.PAGED &&
-                        state.currentPageIndex + pageStep < state.totalPagesInChapter),
-                  modifier = Modifier.testTag("reader_next_button"),
+              } else {
+                AnimatedVisibility(
+                  visible = state.settings.navigationMode == ReaderNavigationMode.PAGED
                 ) {
-                  Icon(
-                    Icons.AutoMirrored.Filled.ArrowForward,
-                    contentDescription = stringResource(R.string.reader_next),
-                    tint = chromeFg,
-                  )
+                  pageCounterContent()
                 }
               }
             }
-          }
-        }
-      },
-    ) { innerPadding ->
-      BoxWithConstraints(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
-        val isLandscape = maxWidth > maxHeight
-        val pageAreaHeight = maxHeight
 
-        LaunchedEffect(isLandscape) {
-          viewModel.setLandscape(isLandscape)
-        }
-
-        when (state.error) {
-          ReaderError.NoEpubLinked ->
-            EmptyStateView(
-              title = stringResource(R.string.reader_title),
-              body = stringResource(R.string.reader_no_epub),
-              actionLabel = stringResource(R.string.action_back),
-              onAction = onBack,
-            )
-          ReaderError.FileMissing ->
-            EmptyStateView(
-              title = stringResource(R.string.reader_title),
-              body = stringResource(R.string.reader_file_missing),
-              actionLabel = stringResource(R.string.action_back),
-              onAction = onBack,
-            )
-          ReaderError.ParseFailed ->
-            EmptyStateView(
-              title = stringResource(R.string.reader_title),
-              body = stringResource(R.string.msg_epub_error),
-              actionLabel = stringResource(R.string.action_back),
-              onAction = onBack,
-            )
-          ReaderError.None -> {
-            if (state.currentHtml.isNotEmpty()) {
-              EpubWebView(
-                html = state.currentHtml,
-                baseUrl = EpubHtmlRenderer.buildBaseUrl(state.currentHref),
-                generation = state.renderGeneration,
-                lastRenderedGen = lastRenderedGen,
-                onRenderedGen = { lastRenderedGen = it },
-                onWebViewReady = { webViewRef = it },
-                onInterceptResource = { path -> viewModel.readResourceBytes(path) },
-                onInterceptLink = { href -> viewModel.navigateByHref(href) },
-                onPositionChanged = { y, p, total -> viewModel.onPositionChanged(y, p, total) },
-                onChapterEnd = {
-                  viewModel.onChapterEndReached { title ->
-                    scope.launch {
-                      snackbarHostState.showSnackbar("$chapterDoneMsg: $title")
-                    }
-                  }
-                },
-                onChapterBoundarySwipe = { dir ->
-                  if (dir > 0) viewModel.goNextChapter() else viewModel.goPreviousChapter()
-                },
-                onEInkRefresh = {
-                  if (eInkMode) {
-                    eInkFlashTrigger++
-                  }
-                },
-                modifier = Modifier.fillMaxSize(),
+            IconButton(
+              onClick = { navigateForward() },
+              enabled =
+                state.currentSpineIndex < state.spineItems.lastIndex ||
+                  (state.settings.navigationMode == ReaderNavigationMode.PAGED &&
+                    state.currentPageIndex + pageStep < state.totalPagesInChapter),
+              modifier = Modifier.testTag("reader_next_button"),
+            ) {
+              Icon(
+                Icons.AutoMirrored.Filled.ArrowForward,
+                contentDescription = stringResource(R.string.reader_next),
+                tint = chromeFg,
               )
-
-              // Bookmark ribbons & corner touch zones overlaid ONLY on the reading page area
-              if (state.isTwoPageSpreadActive) {
-                val leftDesc = stringResource(R.string.cd_bookmark_corner_left)
-                val rightDesc = stringResource(R.string.cd_bookmark_corner_right)
-
-                // Full-height red ribbon on left side of central spine
-                AnimatedBookmarkRibbon(
-                  visible = state.isLeftBookmarkActive,
-                  ribbonWidth = 20.dp,
-                  ribbonHeight = (pageAreaHeight * 0.96f).coerceAtLeast(120.dp),
-                  modifier =
-                    Modifier.align(Alignment.TopCenter)
-                      .offset(x = (-12).dp)
-                      .testTag("reader_ribbon_left"),
-                )
-
-                // Full-height red ribbon on right side of central spine
-                AnimatedBookmarkRibbon(
-                  visible = state.isRightBookmarkActive,
-                  ribbonWidth = 20.dp,
-                  ribbonHeight = (pageAreaHeight * 0.96f).coerceAtLeast(120.dp),
-                  modifier =
-                    Modifier.align(Alignment.TopCenter)
-                      .offset(x = 12.dp)
-                      .testTag("reader_ribbon_right"),
-                )
-
-                // Top-left corner tap zone for left page
-                Box(
-                  modifier =
-                    Modifier.align(Alignment.TopStart)
-                      .size(64.dp)
-                      .semantics { contentDescription = leftDesc }
-                      .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        role = Role.Button,
-                      ) {
-                        viewModel.toggleBookmark(BookmarkSide.LEFT) { added ->
-                          scope.launch {
-                            snackbarHostState.showSnackbar(
-                              if (added) bookmarkAddedMsg else bookmarkRemovedMsg
-                            )
-                          }
-                        }
-                      }
-                      .testTag("reader_bookmark_corner_left"),
-                )
-
-                // Top-right corner tap zone for right page
-                if (state.hasRightSpreadPage) {
-                  Box(
-                    modifier =
-                      Modifier.align(Alignment.TopEnd)
-                        .size(64.dp)
-                        .semantics { contentDescription = rightDesc }
-                        .clickable(
-                          interactionSource = remember { MutableInteractionSource() },
-                          indication = null,
-                          role = Role.Button,
-                        ) {
-                          viewModel.toggleBookmark(BookmarkSide.RIGHT) { added ->
-                            scope.launch {
-                              snackbarHostState.showSnackbar(
-                                if (added) bookmarkAddedMsg else bookmarkRemovedMsg
-                              )
-                            }
-                          }
-                        }
-                        .testTag("reader_bookmark_corner_right"),
-                  )
-                }
-              } else {
-                val singleDesc = stringResource(R.string.cd_bookmark_corner)
-
-                // Small animated red ribbon in top-right corner (portrait / single-page)
-                AnimatedBookmarkRibbon(
-                  visible = state.isSingleBookmarkActive,
-                  ribbonWidth = 22.dp,
-                  ribbonHeight = 46.dp,
-                  modifier =
-                    Modifier.align(Alignment.TopEnd)
-                      .padding(end = 18.dp)
-                      .testTag("reader_ribbon_single"),
-                )
-
-                // Top-right corner ONLY touch zone
-                Box(
-                  modifier =
-                    Modifier.align(Alignment.TopEnd)
-                      .size(60.dp)
-                      .semantics { contentDescription = singleDesc }
-                      .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        role = Role.Button,
-                      ) {
-                        viewModel.toggleBookmark(BookmarkSide.SINGLE) { added ->
-                          scope.launch {
-                            snackbarHostState.showSnackbar(
-                              if (added) bookmarkAddedMsg else bookmarkRemovedMsg
-                            )
-                          }
-                        }
-                      }
-                      .testTag("reader_bookmark_corner_single"),
-                )
-              }
             }
           }
         }
       }
     }
+
+    if (eInkMode) {
+      if (showBottomBar) {
+        Box(modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
+          bottomBarContent()
+        }
+      }
+    } else {
+      AnimatedVisibility(
+        visible = showBottomBar,
+        enter = fadeIn() + slideInVertically { it },
+        exit = fadeOut() + slideOutVertically { it },
+        modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
+      ) {
+        bottomBarContent()
+      }
+    }
+
+    SnackbarHost(
+      hostState = snackbarHostState,
+      modifier =
+        Modifier.align(Alignment.BottomCenter)
+          .navigationBarsPadding()
+          .padding(bottom = if (showBottomBar) 88.dp else 12.dp),
+    )
 
     BlockingLoadingOverlay(
       visible = state.isLoading,
@@ -902,6 +1070,7 @@ private fun EpubWebView(
   onPositionChanged: (Int, Int, Int) -> Unit,
   onChapterEnd: () -> Unit,
   onChapterBoundarySwipe: (Int) -> Unit,
+  onTapZone: (String) -> Unit,
   onEInkRefresh: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
@@ -910,11 +1079,13 @@ private fun EpubWebView(
   val latestPositionChanged by rememberUpdatedState(onPositionChanged)
   val latestChapterEnd by rememberUpdatedState(onChapterEnd)
   val latestChapterBoundarySwipe by rememberUpdatedState(onChapterBoundarySwipe)
+  val latestTapZone by rememberUpdatedState(onTapZone)
   val latestEInkRefresh by rememberUpdatedState(onEInkRefresh)
 
   AndroidView(
     modifier = modifier.testTag("epub_webview"),
     factory = { ctx ->
+      val appCtx = ctx.applicationContext
       WebView(ctx).apply {
         settings.javaScriptEnabled = true
         settings.domStorageEnabled = false
@@ -942,6 +1113,11 @@ private fun EpubWebView(
             }
 
             @JavascriptInterface
+            fun onReaderTapZone(zone: String) {
+              post { latestTapZone(zone) }
+            }
+
+            @JavascriptInterface
             fun onEInkRefresh() {
               post { latestEInkRefresh() }
             }
@@ -961,6 +1137,7 @@ private fun EpubWebView(
                 host = uri.host,
                 encodedPath = uri.encodedPath ?: uri.path,
                 readResource = { path -> latestInterceptResource(path) },
+                readFont = { fontName -> readBundledReaderFontBytes(appCtx, fontName) },
               )
             }
 
@@ -997,6 +1174,7 @@ private fun EpubWebView(
  * Resolves WebView requests for the offline EPUB reader:
  * - Allows `data:`, `about:`, and `blob:` URIs (required by Chromium WebView's
  *   `loadDataWithBaseURL` HTML document load and inline base64 EPUB assets).
+ * - Serves bundled reader `.ttf` fonts from [EpubHtmlRenderer.VIRTUAL_FONT_PREFIX].
  * - Serves EPUB-internal resources from the virtual host [EpubHtmlRenderer.VIRTUAL_HOST].
  * - Blocks all external network/file requests with HTTP 404.
  */
@@ -1005,6 +1183,7 @@ internal fun resolveEpubWebResource(
   host: String?,
   encodedPath: String?,
   readResource: (String) -> ByteArray?,
+  readFont: (String) -> ByteArray? = { null },
 ): WebResourceResponse? {
   val normalizedScheme = scheme?.lowercase()
   if (normalizedScheme == "data" || normalizedScheme == "about" || normalizedScheme == "blob") {
@@ -1023,6 +1202,29 @@ internal fun resolveEpubWebResource(
   val rawPath = encodedPath.orEmpty().removePrefix("/")
   val decodedPath =
     runCatching { URLDecoder.decode(rawPath, StandardCharsets.UTF_8.name()) }.getOrDefault(rawPath)
+  if (decodedPath.startsWith(EpubHtmlRenderer.VIRTUAL_FONT_PREFIX)) {
+    val fontFileName = decodedPath.removePrefix(EpubHtmlRenderer.VIRTUAL_FONT_PREFIX)
+    val fontBytes = readFont(fontFileName)
+    return if (fontBytes != null) {
+      WebResourceResponse(
+        "font/ttf",
+        "UTF-8",
+        200,
+        "OK",
+        mapOf("Access-Control-Allow-Origin" to "*"),
+        ByteArrayInputStream(fontBytes),
+      )
+    } else {
+      WebResourceResponse(
+        "text/plain",
+        "UTF-8",
+        404,
+        "Font Not Found",
+        emptyMap(),
+        ByteArrayInputStream(ByteArray(0)),
+      )
+    }
+  }
   val bytes = readResource(decodedPath) ?: readResource(rawPath)
   if (bytes == null) {
     return WebResourceResponse(
@@ -1064,6 +1266,16 @@ private fun ReaderSettingsSheet(
       verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
       Text(stringResource(R.string.reader_settings), style = MaterialTheme.typography.headlineSmall)
+
+      Text(stringResource(R.string.reader_font_family), style = MaterialTheme.typography.labelLarge)
+      ReaderFontFamilySelector(
+        selected = draft.fontFamily,
+        onSelect = { family ->
+          draft = draft.copy(fontFamily = family)
+          onPreviewChange(draft)
+        },
+        tagPrefix = "reader",
+      )
 
       Text(
         text = "${stringResource(R.string.reader_font_size)}: ${draft.fontSizeSp.roundToInt()} sp",

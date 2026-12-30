@@ -14,6 +14,7 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.example.domain.model.AppLanguage
 import com.example.domain.model.BookmarkSide
 import com.example.domain.model.ReaderBookmark
+import com.example.domain.model.ReaderFontFamily
 import com.example.domain.model.ReaderNavigationMode
 import com.example.domain.model.ReaderSettings
 import com.example.domain.model.ReaderTheme
@@ -122,6 +123,7 @@ class PreferencesStore(private val context: Context) {
       horizontalMarginDp = (prefs[intPreferencesKey("${prefix}margin")] ?: 20).coerceIn(8, 48),
       theme = ReaderTheme.fromKey(prefs[stringPreferencesKey("${prefix}theme")]),
       navigationMode = ReaderNavigationMode.fromKey(prefs[stringPreferencesKey("${prefix}nav_mode")]),
+      fontFamily = ReaderFontFamily.fromKey(prefs[stringPreferencesKey("${prefix}font_family")]),
       keepScreenOn = prefs[booleanPreferencesKey("${prefix}keep_screen_on")] ?: false,
       twoPageLandscape = prefs[booleanPreferencesKey("${prefix}two_page_landscape")] ?: true,
     )
@@ -136,6 +138,7 @@ class PreferencesStore(private val context: Context) {
     prefs[intPreferencesKey("${prefix}margin")] = settings.horizontalMarginDp
     prefs[stringPreferencesKey("${prefix}theme")] = settings.theme.key
     prefs[stringPreferencesKey("${prefix}nav_mode")] = settings.navigationMode.key
+    prefs[stringPreferencesKey("${prefix}font_family")] = settings.fontFamily.key
     prefs[booleanPreferencesKey("${prefix}keep_screen_on")] = settings.keepScreenOn
     prefs[booleanPreferencesKey("${prefix}two_page_landscape")] = settings.twoPageLandscape
   }

@@ -1,17 +1,20 @@
 package com.example.ui.reader
 
+import com.example.domain.model.ReaderFontFamily
 import com.example.domain.model.ReaderNavigationMode
 import com.example.domain.model.ReaderSettings
 import com.example.domain.model.ReaderTheme
 import org.jsoup.Jsoup
 
 /**
- * Wraps raw EPUB XHTML content with readable CSS, theme colors, single/two-page spread
- * pagination, realistic 3D page-turn animations (mirror back in portrait, real front/back in
- * two-page landscape), touch swipe navigation, and scroll/anchor hooks.
+ * Wraps raw EPUB XHTML content with readable CSS, custom offline fonts, theme colors,
+ * single/two-page spread pagination using native viewport scrollLeft (preventing GPU texture
+ * blanking on long chapters), realistic 3D page-turn animations, touch swipe & tap-zone
+ * navigation, and scroll/anchor hooks.
  */
 object EpubHtmlRenderer {
   const val VIRTUAL_HOST = "bibliteca-epub.local"
+  const val VIRTUAL_FONT_PREFIX = "__bibliteca_fonts__/"
 
   fun buildBaseUrl(chapterHref: String): String {
     val dir = chapterHref.substringBeforeLast('/', "")
@@ -45,6 +48,75 @@ object EpubHtmlRenderer {
         else -> "rgba(18,14,10,0.28)"
       }
 
+    val fontBaseUrl = "https://$VIRTUAL_HOST/$VIRTUAL_FONT_PREFIX"
+    val fontFaceCss =
+      when (settings.fontFamily) {
+        ReaderFontFamily.SERIF ->
+          """
+          @font-face {
+            font-family: "BiblitecaLora";
+            src: url("${fontBaseUrl}lora.ttf") format("truetype");
+            font-weight: normal;
+            font-style: normal;
+            font-display: swap;
+          }
+          """.trimIndent()
+        ReaderFontFamily.LITERARY ->
+          """
+          @font-face {
+            font-family: "BiblitecaMerriweather";
+            src: url("${fontBaseUrl}merriweather.ttf") format("truetype");
+            font-weight: normal;
+            font-style: normal;
+            font-display: swap;
+          }
+          """.trimIndent()
+        ReaderFontFamily.SANS_SERIF ->
+          """
+          @font-face {
+            font-family: "BiblitecaInter";
+            src: url("${fontBaseUrl}inter.ttf") format("truetype");
+            font-weight: normal;
+            font-style: normal;
+            font-display: swap;
+          }
+          """.trimIndent()
+        ReaderFontFamily.MONO ->
+          """
+          @font-face {
+            font-family: "BiblitecaMono";
+            src: url("${fontBaseUrl}jetbrains_mono.ttf") format("truetype");
+            font-weight: normal;
+            font-style: normal;
+            font-display: swap;
+          }
+          """.trimIndent()
+        ReaderFontFamily.PUBLISHER -> ""
+      }
+
+    val (bodyFontRule, elementFontRule) =
+      when (settings.fontFamily) {
+        ReaderFontFamily.SERIF -> {
+          val stack = "\"BiblitecaLora\", Georgia, serif"
+          "font-family: $stack !important;" to "font-family: $stack !important;"
+        }
+        ReaderFontFamily.LITERARY -> {
+          val stack = "\"BiblitecaMerriweather\", Georgia, serif"
+          "font-family: $stack !important;" to "font-family: $stack !important;"
+        }
+        ReaderFontFamily.SANS_SERIF -> {
+          val stack = "\"BiblitecaInter\", Roboto, sans-serif"
+          "font-family: $stack !important;" to "font-family: $stack !important;"
+        }
+        ReaderFontFamily.MONO -> {
+          val stack = "\"BiblitecaMono\", monospace"
+          "font-family: $stack !important;" to "font-family: $stack !important;"
+        }
+        ReaderFontFamily.PUBLISHER -> {
+          "font-family: Georgia, serif;" to ""
+        }
+      }
+
     val isPaged = settings.navigationMode == ReaderNavigationMode.PAGED
     val effectiveSpread = isPaged && isTwoPageSpread
     val marginPx = settings.horizontalMarginDp
@@ -69,12 +141,12 @@ object EpubHtmlRenderer {
       if (isPaged) {
         """
         html, body {
-          margin: 0;
-          padding: 0;
-          width: 100vw;
-          height: 100vh;
-          overflow: hidden;
-          touch-action: pan-y;
+          margin: 0 !important;
+          padding: 0 !important;
+          width: 100vw !important;
+          height: 100vh !important;
+          overflow: hidden !important;
+          touch-action: none;
           -webkit-user-select: none;
           user-select: none;
         }
@@ -83,22 +155,31 @@ object EpubHtmlRenderer {
           width: 100vw;
           height: 100vh;
           overflow: hidden;
-          perspective: 1800px;
-          -webkit-perspective: 1800px;
           background-color: $bgColor;
         }
         #reader-viewport {
           position: relative;
           width: 100%;
           height: 100%;
-          overflow: hidden;
+          overflow-x: hidden;
+          overflow-y: hidden;
+        }
+        #reader-track {
+          position: relative;
+          min-width: 100%;
+          height: 100%;
         }
         #reader-content, .page-clone-content {
+          position: absolute;
+          top: 0;
+          left: 0;
           box-sizing: border-box;
           height: 100vh;
-          padding: 20px ${marginPx}px 28px ${marginPx}px;
+          padding: 28px ${marginPx}px 32px ${marginPx}px;
           column-gap: ${marginPx * 2}px;
+          -webkit-column-gap: ${marginPx * 2}px;
           column-fill: auto;
+          -webkit-column-fill: auto;
         }
         #spine-crease {
           display: ${if (effectiveSpread) "block" else "none"};
@@ -200,12 +281,12 @@ object EpubHtmlRenderer {
       } else {
         """
         html, body {
-          margin: 0;
-          padding: 0;
+          margin: 0 !important;
+          padding: 0 !important;
         }
         #reader-content {
           box-sizing: border-box;
-          padding: 18px ${marginPx}px 64px ${marginPx}px;
+          padding: 28px ${marginPx}px 68px ${marginPx}px;
         }
         #spine-crease, #flip-overlay {
           display: none;
@@ -221,11 +302,12 @@ object EpubHtmlRenderer {
         <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=2.0, user-scalable=yes" />
         $existingHeadLinks
         <style>
+          $fontFaceCss
           $layoutCss
           body {
             background-color: $bgColor !important;
             color: $textColor !important;
-            font-family: Georgia, "Lora", serif !important;
+            $bodyFontRule
             font-size: ${fontSize}px !important;
             line-height: $lineHeight !important;
             word-wrap: break-word;
@@ -234,10 +316,12 @@ object EpubHtmlRenderer {
           p, li, div, span, blockquote {
             color: $textColor !important;
             line-height: $lineHeight !important;
+            $elementFontRule
           }
           h1, h2, h3, h4, h5, h6 {
             color: $textColor !important;
             line-height: 1.25 !important;
+            $elementFontRule
             margin-top: 1.1em;
             margin-bottom: 0.5em;
             break-after: avoid;
@@ -253,6 +337,7 @@ object EpubHtmlRenderer {
           }
           img, svg, figure {
             max-width: 100% !important;
+            max-height: 82vh !important;
             height: auto !important;
             display: block;
             margin: 12px auto;
@@ -268,7 +353,9 @@ object EpubHtmlRenderer {
       <body>
         <div id="page-stage">
           <div id="reader-viewport">
-            <div id="reader-content">$bodyContent</div>
+            <div id="reader-track">
+              <div id="reader-content">$bodyContent</div>
+            </div>
           </div>
           <div id="spine-crease"></div>
           <div id="flip-overlay"></div>
@@ -281,10 +368,12 @@ object EpubHtmlRenderer {
             var marginPx = $marginPx;
             var currentPage = $initialPageIndex;
             var totalPages = 1;
-            var pageWidth = window.innerWidth;
+            var pageWidth = Math.max(1, window.innerWidth || document.documentElement.clientWidth || 1);
             var stepPages = isSpread ? 2 : 1;
             var chapterEndReported = false;
             var isAnimating = false;
+            var pagedInitRetries = 0;
+            var anchorApplied = false;
 
             function reportProgress(scrollY, pageIdx, pagesCount) {
               if (window.BiblitecaBridge) {
@@ -311,25 +400,50 @@ object EpubHtmlRenderer {
             }
 
             function applyLiveOffset(pageIdx) {
-              var container = document.getElementById('reader-content');
-              container.style.transition = 'none';
-              container.style.transform = 'translateX(-' + (pageIdx * pageWidth) + 'px)';
+              var viewport = document.getElementById('reader-viewport');
+              if (viewport) {
+                viewport.scrollLeft = Math.max(0, pageIdx * pageWidth);
+              }
             }
 
             function setupPaged() {
+              var viewport = document.getElementById('reader-viewport');
+              var track = document.getElementById('reader-track');
               var container = document.getElementById('reader-content');
-              var vw = window.innerWidth;
-              var vh = window.innerHeight;
+              if (!viewport || !track || !container) return;
+
+              var vw = Math.floor(window.innerWidth || document.documentElement.clientWidth || 0);
+              var vh = Math.floor(window.innerHeight || document.documentElement.clientHeight || 0);
+              if (vw < 20 || vh < 20) {
+                if (pagedInitRetries < 25) {
+                  pagedInitRetries++;
+                  setTimeout(setupPaged, 60);
+                }
+                return;
+              }
+              pagedInitRetries = 0;
+
               pageWidth = isSpread ? Math.floor(vw / 2) : vw;
               stepPages = isSpread ? 2 : 1;
+              var contentBoxWidth = isSpread ? (pageWidth * 2) : pageWidth;
+              var colWidth = Math.max(80, pageWidth - marginPx * 2);
 
-              container.style.width = 'auto';
+              container.style.width = contentBoxWidth + 'px';
               container.style.height = vh + 'px';
-              container.style.padding = '20px ' + marginPx + 'px 28px ' + marginPx + 'px';
-              container.style.columnWidth = Math.max(100, pageWidth - marginPx * 2) + 'px';
+              container.style.padding = '28px ' + marginPx + 'px 32px ' + marginPx + 'px';
+              container.style.columnWidth = colWidth + 'px';
+              container.style.webkitColumnWidth = colWidth + 'px';
+              container.style.columnCount = isSpread ? '2' : '1';
+              container.style.webkitColumnCount = isSpread ? '2' : '1';
               container.style.columnGap = (marginPx * 2) + 'px';
+              container.style.webkitColumnGap = (marginPx * 2) + 'px';
 
-              totalPages = Math.max(1, Math.ceil(container.scrollWidth / pageWidth));
+              var rawScrollWidth = Math.max(contentBoxWidth, container.scrollWidth);
+              totalPages = Math.max(1, Math.ceil((rawScrollWidth - 2) / pageWidth));
+              var slotPages = isSpread ? (Math.ceil(totalPages / 2) * 2) : totalPages;
+              track.style.width = (slotPages * pageWidth) + 'px';
+              track.style.height = vh + 'px';
+
               currentPage = clampSpreadPage(currentPage);
               applyLiveOffset(currentPage);
               reportProgress(0, currentPage, totalPages);
@@ -354,17 +468,24 @@ object EpubHtmlRenderer {
               var clone = src.cloneNode(true);
               clone.removeAttribute('id');
               clone.className = 'page-clone-content';
-              clone.style.width = 'auto';
-              clone.style.height = window.innerHeight + 'px';
+              clone.style.position = 'absolute';
+              clone.style.top = '0px';
+              clone.style.left = '-' + (pageIdx * pageWidth) + 'px';
+              clone.style.width = src.style.width;
+              clone.style.height = src.style.height;
               clone.style.padding = src.style.padding;
               clone.style.columnWidth = src.style.columnWidth;
+              clone.style.webkitColumnWidth = src.style.webkitColumnWidth;
+              clone.style.columnCount = src.style.columnCount;
+              clone.style.webkitColumnCount = src.style.webkitColumnCount;
               clone.style.columnGap = src.style.columnGap;
+              clone.style.webkitColumnGap = src.style.webkitColumnGap;
               clone.style.transition = 'none';
-              clone.style.transform = 'translateX(-' + (pageIdx * pageWidth) + 'px)';
 
               if (mirrored) {
                 var mirrorWrap = document.createElement('div');
                 mirrorWrap.className = 'sheet-mirror-inner';
+                mirrorWrap.style.position = 'relative';
                 mirrorWrap.appendChild(clone);
                 clip.appendChild(mirrorWrap);
               } else {
@@ -410,7 +531,6 @@ object EpubHtmlRenderer {
                 leaf.style.webkitTransformOrigin = 'left center';
 
                 if (forward) {
-                  // Reveal destination page underneath right away
                   applyLiveOffset(newPage);
                   overlay.appendChild(underShadow);
 
@@ -430,7 +550,6 @@ object EpubHtmlRenderer {
                   backShade.style.opacity = '0.18';
                   underShadow.style.opacity = '0';
                 } else {
-                  // Keep oldPage visible underneath while previous sheet flips back from left
                   overlay.appendChild(underShadow);
                   underShadow.style.opacity = '0';
 
@@ -455,8 +574,7 @@ object EpubHtmlRenderer {
                   underShadow.style.opacity = '0.35';
                 }
               } else {
-                // Landscape two-page spread: ONLY the turning half-sheet flips around center spine,
-                // revealing the next page behind it and showing its real opposite page on the back!
+                // Landscape two-page spread: turning half-sheet flips around center spine
                 var staticLeft = document.createElement('div');
                 staticLeft.className = 'static-half';
                 staticLeft.style.left = '0px';
@@ -468,7 +586,6 @@ object EpubHtmlRenderer {
                 staticRight.style.width = pageWidth + 'px';
 
                 if (forward) {
-                  // Old spread: (oldPage, oldPage + 1), New spread: (newPage, newPage + 1)
                   staticLeft.appendChild(buildPageClipNode(oldPage, false));
                   staticRight.appendChild(buildPageClipNode(newPage + 1, false));
                   staticRight.appendChild(underShadow);
@@ -497,7 +614,6 @@ object EpubHtmlRenderer {
                   backShade.style.opacity = '0.10';
                   underShadow.style.opacity = '0';
                 } else {
-                  // Going backwards: left sheet lifts from center spine to right
                   staticLeft.appendChild(buildPageClipNode(newPage, false));
                   staticLeft.appendChild(underShadow);
                   staticRight.appendChild(buildPageClipNode(oldPage + 1, false));
@@ -588,6 +704,43 @@ object EpubHtmlRenderer {
               return false;
             };
 
+            window.biblitecaScrollPageDown = function() {
+              if (isPaged) return window.biblitecaNextPage();
+              var maxScroll = Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+              var curY = Math.round(window.scrollY || 0);
+              if (curY >= maxScroll - 8) {
+                reportChapterEnd();
+                return false;
+              }
+              var step = Math.max(120, Math.round(window.innerHeight * 0.88));
+              var nextY = Math.min(maxScroll, curY + step);
+              window.scrollTo({ top: nextY, behavior: isEInk ? 'instant' : 'smooth' });
+              reportProgress(nextY, 0, 1);
+              if (isEInk && window.BiblitecaBridge && window.BiblitecaBridge.onEInkRefresh) {
+                window.BiblitecaBridge.onEInkRefresh();
+              }
+              if (nextY >= maxScroll - 48) {
+                reportChapterEnd();
+              }
+              return true;
+            };
+
+            window.biblitecaScrollPageUp = function() {
+              if (isPaged) return window.biblitecaPrevPage();
+              var curY = Math.round(window.scrollY || 0);
+              if (curY <= 8) {
+                return false;
+              }
+              var step = Math.max(120, Math.round(window.innerHeight * 0.88));
+              var prevY = Math.max(0, curY - step);
+              window.scrollTo({ top: prevY, behavior: isEInk ? 'instant' : 'smooth' });
+              reportProgress(prevY, 0, 1);
+              if (isEInk && window.BiblitecaBridge && window.BiblitecaBridge.onEInkRefresh) {
+                window.BiblitecaBridge.onEInkRefresh();
+              }
+              return true;
+            };
+
             window.biblitecaGoToPage = function(targetPage) {
               if (!isPaged) return;
               isAnimating = false;
@@ -618,8 +771,9 @@ object EpubHtmlRenderer {
               var el = document.getElementById(anchor) || document.getElementsByName(anchor)[0];
               if (el) {
                 if (isPaged) {
+                  var container = document.getElementById('reader-content');
                   var rect = el.getBoundingClientRect();
-                  var containerLeft = document.getElementById('reader-content').getBoundingClientRect().left;
+                  var containerLeft = container.getBoundingClientRect().left;
                   var targetPage = Math.max(0, Math.floor((rect.left - containerLeft) / pageWidth));
                   currentPage = clampSpreadPage(targetPage);
                   applyLiveOffset(currentPage);
@@ -631,34 +785,62 @@ object EpubHtmlRenderer {
               }
             };
 
-            // Horizontal touch swipe to trigger 3D page turn in paged mode
+            // Touch gestures: horizontal swipe in paged mode + 3-zone tap (left/center/right)
             var touchStartX = 0;
             var touchStartY = 0;
-            if (isPaged) {
-              document.addEventListener('touchstart', function(e) {
-                if (e.touches.length === 1) {
-                  touchStartX = e.touches[0].clientX;
-                  touchStartY = e.touches[0].clientY;
-                }
-              }, { passive: true });
+            var touchStartTime = 0;
+            var isMultiTouch = false;
 
-              document.addEventListener('touchend', function(e) {
-                if (e.changedTouches.length !== 1) return;
-                var dx = e.changedTouches[0].clientX - touchStartX;
-                var dy = e.changedTouches[0].clientY - touchStartY;
-                if (Math.abs(dx) > 48 && Math.abs(dx) > Math.abs(dy) * 1.25) {
-                  if (dx < 0) {
-                    if (!window.biblitecaNextPage() && window.BiblitecaBridge) {
-                      window.BiblitecaBridge.onChapterBoundarySwipe(1);
-                    }
-                  } else {
-                    if (!window.biblitecaPrevPage() && window.BiblitecaBridge) {
-                      window.BiblitecaBridge.onChapterBoundarySwipe(-1);
-                    }
+            document.addEventListener('touchstart', function(e) {
+              if (e.touches.length === 1) {
+                isMultiTouch = false;
+                touchStartX = e.touches[0].clientX;
+                touchStartY = e.touches[0].clientY;
+                touchStartTime = Date.now();
+              } else {
+                isMultiTouch = true;
+              }
+            }, { passive: true });
+
+            document.addEventListener('touchend', function(e) {
+              if (isMultiTouch || e.changedTouches.length !== 1) return;
+              var endX = e.changedTouches[0].clientX;
+              var endY = e.changedTouches[0].clientY;
+              var dx = endX - touchStartX;
+              var dy = endY - touchStartY;
+              var dt = Date.now() - touchStartTime;
+
+              if (isPaged && Math.abs(dx) > 44 && Math.abs(dx) > Math.abs(dy) * 1.25) {
+                if (dx < 0) {
+                  if (!window.biblitecaNextPage() && window.BiblitecaBridge) {
+                    window.BiblitecaBridge.onChapterBoundarySwipe(1);
+                  }
+                } else {
+                  if (!window.biblitecaPrevPage() && window.BiblitecaBridge) {
+                    window.BiblitecaBridge.onChapterBoundarySwipe(-1);
                   }
                 }
-              }, { passive: true });
+                return;
+              }
 
+              // Quick tap detection -> left/center/right zone
+              if (Math.abs(dx) < 18 && Math.abs(dy) < 18 && dt < 350) {
+                var targetEl = e.target;
+                if (targetEl && targetEl.closest && targetEl.closest('a, button, input, select, textarea, summary')) {
+                  return;
+                }
+                if (window.getSelection && window.getSelection().toString().length > 0) {
+                  return;
+                }
+                var vw = window.innerWidth || document.documentElement.clientWidth || 1;
+                var zone = (endX < vw * 0.25) ? 'left' : ((endX > vw * 0.75) ? 'right' : 'center');
+                if (window.BiblitecaBridge && window.BiblitecaBridge.onReaderTapZone) {
+                  window.BiblitecaBridge.onReaderTapZone(zone);
+                }
+              }
+            }, { passive: true });
+
+            if (isPaged) {
               window.addEventListener('resize', function() {
                 if (!isAnimating) setupPaged();
               });
@@ -678,12 +860,16 @@ object EpubHtmlRenderer {
               }, 160);
             });
 
-            window.addEventListener('load', function() {
+            function initializeReaderLayout() {
               var anchor = '$safeAnchor';
               if (isPaged) {
                 setupPaged();
-                if (anchor) window.biblitecaScrollToAnchor(anchor);
-              } else {
+                if (anchor && !anchorApplied) {
+                  anchorApplied = true;
+                  window.biblitecaScrollToAnchor(anchor);
+                }
+              } else if (!anchorApplied) {
+                anchorApplied = true;
                 if (anchor) {
                   window.biblitecaScrollToAnchor(anchor);
                 } else if ($initialScrollY > 0) {
@@ -694,7 +880,27 @@ object EpubHtmlRenderer {
                   reportChapterEnd();
                 }
               }
+            }
+
+            if (document.readyState === 'loading') {
+              document.addEventListener('DOMContentLoaded', function() {
+                requestAnimationFrame(initializeReaderLayout);
+              });
+            } else {
+              requestAnimationFrame(initializeReaderLayout);
+            }
+
+            window.addEventListener('load', function() {
+              requestAnimationFrame(initializeReaderLayout);
             });
+
+            if (document.fonts && document.fonts.ready) {
+              document.fonts.ready.then(function() {
+                if (isPaged && !isAnimating) {
+                  setupPaged();
+                }
+              });
+            }
           })();
         </script>
       </body>

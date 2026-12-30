@@ -140,11 +140,7 @@ class SettingsViewModel(
   }
 
   fun handleDriveConsentResult(context: Context, resultCode: Int, data: Intent?) {
-    if (resultCode != Activity.RESULT_OK) {
-      driveRuntime.update { it.copy(isSyncing = false, phase = null) }
-      return
-    }
-    when (val auth = driveAuthManager.parseConsentResult(context, data)) {
+    when (val auth = driveAuthManager.parseConsentResult(context, resultCode, data)) {
       is DriveAuthResult.Authorized -> {
         driveRuntime.update {
           it.copy(isSyncing = true, phase = DriveSyncPhase.ListingCloud, errorMessage = null, needsReauth = false)

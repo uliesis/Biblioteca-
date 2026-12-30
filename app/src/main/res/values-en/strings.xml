@@ -205,6 +205,12 @@
     <string name="reader_prev">Previous</string>
     <string name="reader_next">Next</string>
     <string name="reader_chapter_progress">Chapter %1$d / %2$d</string>
+    <string name="reader_font_family">Font family</string>
+    <string name="reader_font_serif">Serif (Lora)</string>
+    <string name="reader_font_literary">Editorial (Merriweather)</string>
+    <string name="reader_font_sans">Sans-serif (Inter)</string>
+    <string name="reader_font_mono">Monospace</string>
+    <string name="reader_font_publisher">Book original</string>
     <string name="reader_font_size">Font size</string>
     <string name="reader_line_height">Line height</string>
     <string name="reader_margins">Margins</string>

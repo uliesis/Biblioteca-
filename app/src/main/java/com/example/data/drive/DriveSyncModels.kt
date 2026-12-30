@@ -74,6 +74,7 @@ data class SyncedReaderSettings(
   val horizontalMarginDp: Int = 20,
   val theme: String = "light",
   val navigationMode: String = "scroll",
+  val fontFamily: String = "serif",
   val keepScreenOn: Boolean = false,
   val twoPageLandscape: Boolean = true,
 )

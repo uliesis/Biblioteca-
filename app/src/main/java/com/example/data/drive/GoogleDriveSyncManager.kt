@@ -13,6 +13,7 @@ import com.example.data.local.PublisherDao
 import com.example.data.local.ReadingStatus
 import com.example.domain.model.BookmarkSide
 import com.example.domain.model.ReaderBookmark
+import com.example.domain.model.ReaderFontFamily
 import com.example.domain.model.ReaderNavigationMode
 import com.example.domain.model.ReaderSettings
 import com.example.domain.model.ReaderTheme
@@ -332,6 +333,7 @@ class GoogleDriveSyncManager(
       horizontalMarginDp = horizontalMarginDp,
       theme = theme.key,
       navigationMode = navigationMode.key,
+      fontFamily = fontFamily.key,
       keepScreenOn = keepScreenOn,
       twoPageLandscape = twoPageLandscape,
     )
@@ -343,6 +345,7 @@ class GoogleDriveSyncManager(
       horizontalMarginDp = horizontalMarginDp.coerceIn(8, 48),
       theme = ReaderTheme.fromKey(theme),
       navigationMode = ReaderNavigationMode.fromKey(navigationMode),
+      fontFamily = ReaderFontFamily.fromKey(fontFamily),
       keepScreenOn = keepScreenOn,
       twoPageLandscape = twoPageLandscape,
     )

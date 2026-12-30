@@ -40,12 +40,26 @@ enum class ReaderNavigationMode(val key: String) {
   }
 }
 
+enum class ReaderFontFamily(val key: String) {
+  SERIF("serif"),
+  LITERARY("literary"),
+  SANS_SERIF("sans_serif"),
+  MONO("mono"),
+  PUBLISHER("publisher");
+
+  companion object {
+    fun fromKey(key: String?): ReaderFontFamily =
+      entries.firstOrNull { it.key.equals(key, ignoreCase = true) } ?: SERIF
+  }
+}
+
 data class ReaderSettings(
   val fontSizeSp: Float = 18f,
   val lineHeight: Float = 1.65f,
   val horizontalMarginDp: Int = 20,
   val theme: ReaderTheme = ReaderTheme.LIGHT,
   val navigationMode: ReaderNavigationMode = ReaderNavigationMode.SCROLL,
+  val fontFamily: ReaderFontFamily = ReaderFontFamily.SERIF,
   val keepScreenOn: Boolean = false,
   val twoPageLandscape: Boolean = true,
 )

@@ -225,5 +225,84 @@ class ReaderFeaturesTest {
         readResource = { byteArrayOf(9) },
       )
     org.junit.Assert.assertNotNull(external)
+
+    // Bundled reader fonts are served offline from the virtual font prefix
+    var requestedFont: String? = null
+    val fontResp =
+      com.example.ui.reader.resolveEpubWebResource(
+        scheme = "https",
+        host = EpubHtmlRenderer.VIRTUAL_HOST,
+        encodedPath = "/${EpubHtmlRenderer.VIRTUAL_FONT_PREFIX}lora.ttf",
+        readResource = { null },
+        readFont = { name ->
+          requestedFont = name
+          byteArrayOf(0, 1, 0, 0)
+        },
+      )
+    assertEquals("lora.ttf", requestedFont)
+    org.junit.Assert.assertNotNull(fontResp)
+  }
+
+  @Test
+  fun `paged mode uses native viewport scrollLeft without permanent perspective on page-stage and includes tap zones`() {
+    val sampleHtml = "<html><body><h1>Cap 1</h1><p>Contenido de prueba.</p></body></html>"
+    val html =
+      EpubHtmlRenderer.renderChapterHtml(
+        rawXhtml = sampleHtml,
+        settings =
+          ReaderSettings(
+            navigationMode = ReaderNavigationMode.PAGED,
+            fontFamily = com.example.domain.model.ReaderFontFamily.SANS_SERIF,
+          ),
+        initialAnchor = null,
+        initialScrollY = 0,
+        initialPageIndex = 0,
+        isTwoPageSpread = false,
+      )
+
+    // Native viewport scrollLeft avoids GPU max-texture blanking on long chapters
+    assertTrue(html.contains("viewport.scrollLeft = Math.max(0, pageIdx * pageWidth);"))
+    assertFalse(html.contains("container.style.transform = 'translateX"))
+    val stageRule = html.substringAfter("#page-stage {").substringBefore("}")
+    assertFalse(stageRule.contains("perspective:"))
+
+    // 3-zone tap bridge & scroll-step helpers
+    assertTrue(html.contains("onReaderTapZone"))
+    assertTrue(html.contains("window.biblitecaScrollPageDown"))
+    assertTrue(html.contains("window.biblitecaScrollPageUp"))
+
+    // Selected bundled font-face is embedded
+    assertTrue(html.contains("BiblitecaInter"))
+    assertTrue(html.contains("${EpubHtmlRenderer.VIRTUAL_FONT_PREFIX}inter.ttf"))
+
+    // Publisher font mode does not force !important font-family override
+    val publisherHtml =
+      EpubHtmlRenderer.renderChapterHtml(
+        rawXhtml = sampleHtml,
+        settings = ReaderSettings(fontFamily = com.example.domain.model.ReaderFontFamily.PUBLISHER),
+        initialAnchor = null,
+        initialScrollY = 0,
+        initialPageIndex = 0,
+      )
+    assertFalse(publisherHtml.contains("@font-face"))
+  }
+
+  @Test
+  fun `GoogleDriveAuthManager formats actionable OAuth error messages for SHA-1 and cancellation`() {
+    val devErr =
+      com.example.data.drive.GoogleDriveAuthManager.formatGoogleAuthError(
+        statusCode = 10,
+        rawMessage = "10: ",
+      )
+    assertTrue(devErr.contains("com.biblioteca.uliesis"))
+    assertTrue(devErr.contains("SHA-1"))
+
+    val cancelErr =
+      com.example.data.drive.GoogleDriveAuthManager.formatGoogleAuthError(
+        statusCode = 16,
+        rawMessage = null,
+      )
+    assertTrue(cancelErr.contains("16"))
+    assertTrue(cancelErr.contains("SHA-1"))
   }
 }
