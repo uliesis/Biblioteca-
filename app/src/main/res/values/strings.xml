@@ -1,0 +1,243 @@
+<resources>
+    <string name="app_name">Biblioteca</string>
+
+    <!-- Navigation -->
+    <string name="nav_home">Inicio</string>
+    <string name="nav_reading">Lectura</string>
+    <string name="nav_collection">Colección</string>
+    <string name="nav_publishers">Editoriales</string>
+    <string name="nav_settings">Ajustes</string>
+
+    <!-- Reading Statuses (exact spec values) -->
+    <string name="status_pending">pendiente</string>
+    <string name="status_reading">leyendo</string>
+    <string name="status_read">leido</string>
+    <string name="status_paused">pausado</string>
+
+    <!-- Ownerships (exact spec values) -->
+    <string name="ownership_own">tengo</string>
+    <string name="ownership_want">quiero</string>
+    <string name="ownership_borrowed">prestado</string>
+
+    <!-- Formats (exact spec values) -->
+    <string name="format_digital">Digital</string>
+    <string name="format_paperback">Tapa blanda</string>
+    <string name="format_hardcover">Tapa dura</string>
+    <string name="format_physical">Físico</string>
+    <string name="format_audiobook">Audiolibro</string>
+    <string name="format_other">Otro</string>
+
+    <!-- Defaults -->
+    <string name="default_publisher">Otra</string>
+    <string name="no_series">Sin serie</string>
+
+    <!-- Common Actions -->
+    <string name="action_add">Agregar</string>
+    <string name="action_add_book">Agregar libro</string>
+    <string name="action_save">Guardar</string>
+    <string name="action_cancel">Cancelar</string>
+    <string name="action_delete">Eliminar</string>
+    <string name="action_rename">Renombrar</string>
+    <string name="action_edit">Editar</string>
+    <string name="action_back">Volver</string>
+    <string name="action_close">Cerrar</string>
+    <string name="action_confirm">Confirmar</string>
+    <string name="action_search">Buscar</string>
+    <string name="action_clear">Limpiar</string>
+    <string name="action_retry">Reintentar</string>
+    <string name="action_open_epub">Leer EPUB</string>
+    <string name="action_continue_reading">Continuar leyendo</string>
+    <string name="action_settings">Ajustes</string>
+    <string name="action_view_detail">Ver detalle</string>
+    <string name="action_change_status">Cambiar estado</string>
+    <string name="loading_message">Trabajando…</string>
+    <string name="loading_open_library">Buscando en Open Library…</string>
+    <string name="loading_chapters">Buscando capítulos…</string>
+    <string name="loading_epub">Procesando archivo EPUB…</string>
+    <string name="loading_saving">Guardando cambios…</string>
+
+    <!-- Home Screen -->
+    <string name="home_subtitle">Tu biblioteca personal</string>
+    <string name="home_section_reading">Estás leyendo</string>
+    <string name="home_section_recent">Últimos terminados</string>
+    <string name="home_empty_reading_title">No estás leyendo ningún libro</string>
+    <string name="home_empty_reading_body">Agrega un libro o cambia el estado de uno existente a \"leyendo\" para seguir tu avance aquí.</string>
+    <string name="home_empty_recent_title">Aún no hay libros terminados</string>
+    <string name="home_empty_recent_body">Cuando completes un libro, aparecerá en esta lista ordenado por fecha.</string>
+    <string name="home_next_chapter">Siguiente: %1$s</string>
+    <string name="home_all_chapters_done">Todos los capítulos completados</string>
+    <string name="home_no_chapters_progress">Progreso por páginas</string>
+    <string name="home_finished_on">Terminado: %1$s</string>
+    <string name="home_total_books">%1$d libros</string>
+
+    <!-- Reading Screen -->
+    <string name="reading_title">Lectura</string>
+    <string name="reading_filter_reading_only">Solo leyendo</string>
+    <string name="reading_filter_all">Ver todas las lecturas</string>
+    <string name="reading_empty_title">Sin lecturas activas</string>
+    <string name="reading_empty_body">No tienes libros en estado \"leyendo\". Muestra todas las lecturas o agrega un nuevo libro.</string>
+    <string name="reading_empty_all_title">Tu lista de lectura está vacía</string>
+    <string name="reading_empty_all_body">Empieza agregando tu primer libro desde la colección o con el botón de abajo.</string>
+
+    <!-- Collection Screen -->
+    <string name="collection_title">Colección</string>
+    <string name="collection_search_hint">Buscar por título, autor, serie o editorial</string>
+    <string name="filter_hide_read">Ocultar leídos</string>
+    <string name="filter_only_read">Ver los leídos</string>
+    <string name="filter_show_all">Ver todos</string>
+    <string name="collection_empty_title">No hay libros que mostrar</string>
+    <string name="collection_empty_body">Agrega libros a tu Biblioteca o cambia el filtro y la búsqueda.</string>
+    <string name="collection_book_count_one">1 libro</string>
+    <string name="collection_book_count_many">%1$d libros</string>
+    <string name="collection_series_order">#%1$s</string>
+
+    <!-- Publishers Screen -->
+    <string name="publishers_title">Editoriales</string>
+    <string name="publishers_add">Agregar editorial</string>
+    <string name="publishers_rename">Renombrar editorial</string>
+    <string name="publishers_delete_title">Eliminar editorial</string>
+    <string name="publishers_delete_message">¿Eliminar la editorial \"%1$s\"? No se eliminará ningún libro: conservarán este nombre como texto libre.</string>
+    <string name="publishers_name_label">Nombre de la editorial</string>
+    <string name="publishers_empty_title">No hay editoriales registradas</string>
+    <string name="publishers_empty_body">Se crean automáticamente al agregar libros o puedes añadir una manualmente.</string>
+    <string name="publishers_books_count_one">1 libro</string>
+    <string name="publishers_books_count_many">%1$d libros</string>
+    <string name="msg_publisher_added">Editorial agregada</string>
+    <string name="msg_publisher_renamed">Editorial renombrada y libros actualizados</string>
+    <string name="msg_publisher_deleted">Editorial eliminada</string>
+    <string name="error_publisher_empty">El nombre de la editorial no puede estar vacío</string>
+    <string name="error_publisher_exists">Ya existe una editorial con ese nombre</string>
+
+    <!-- Book Detail / Edit Screen -->
+    <string name="book_new_title">Nuevo libro</string>
+    <string name="book_detail_title">Ficha del libro</string>
+    <string name="book_tab_details">Detalles</string>
+    <string name="book_tab_chapters">Capítulos</string>
+    <string name="field_title">Título *</string>
+    <string name="field_author">Autor</string>
+    <string name="field_publisher">Editorial</string>
+    <string name="field_series">Serie</string>
+    <string name="field_series_order">Orden en la serie</string>
+    <string name="field_format">Formato</string>
+    <string name="field_ownership">Tenencia</string>
+    <string name="field_reading_status">Estado de lectura</string>
+    <string name="field_pages">Páginas totales</string>
+    <string name="field_current_page">Página actual</string>
+    <string name="field_rating">Calificación</string>
+    <string name="field_notes">Notas</string>
+    <string name="field_read_date">Fecha de lectura (YYYY-MM-DD)</string>
+    <string name="field_cover_url">URL de la portada</string>
+    <string name="field_isbn">ISBN</string>
+    <string name="field_year">Año de publicación</string>
+    <string name="field_search_cover">Buscar portada</string>
+    <string name="rating_value">%1$.1f / 5.0</string>
+    <string name="rating_none">Sin calificar</string>
+    <string name="epub_section_title">Archivo EPUB</string>
+    <string name="epub_link">Vincular EPUB</string>
+    <string name="epub_change">Cambiar EPUB</string>
+    <string name="epub_remove">Quitar EPUB</string>
+    <string name="epub_linked_info">Vinculado: %1$s</string>
+    <string name="epub_not_linked">Sin archivo EPUB vinculado</string>
+    <string name="epub_linked_date">Fecha: %1$s</string>
+    <string name="epub_save_first">Guarda el libro primero para vincular un archivo EPUB</string>
+    <string name="book_delete_title">Eliminar libro</string>
+    <string name="book_delete_message">¿Eliminar \"%1$s\"? También se borrará toda su lista de capítulos.</string>
+    <string name="book_epub_remove_title">Quitar archivo EPUB</string>
+    <string name="book_epub_remove_message">¿Quitar el EPUB vinculado? Se conservará la lista de capítulos y su progreso.</string>
+    <string name="error_title_required">El título es obligatorio</string>
+    <string name="error_current_page_exceeds">La página actual no puede superar el total de páginas</string>
+    <string name="error_invalid_date">Usa el formato YYYY-MM-DD</string>
+    <string name="error_open_library_failed">No se pudo conectar con Open Library</string>
+    <string name="msg_book_saved">Libro guardado</string>
+    <string name="msg_book_deleted">Libro eliminado</string>
+    <string name="msg_epub_linked">EPUB vinculado correctamente</string>
+    <string name="msg_epub_linked_chapters">EPUB vinculado (%1$d capítulos sincronizados)</string>
+    <string name="msg_epub_removed">EPUB quitado (capítulos conservados)</string>
+    <string name="msg_epub_error">No se pudo leer el archivo EPUB</string>
+    <string name="msg_status_updated">Estado actualizado</string>
+    <string name="msg_cover_found">Portada encontrada en Open Library</string>
+    <string name="msg_cover_not_found">No se encontró portada</string>
+
+    <!-- Open Library Search -->
+    <string name="ol_search_title">Buscar en Open Library</string>
+    <string name="ol_field_title">Título del libro</string>
+    <string name="ol_field_author">Autor (opcional)</string>
+    <string name="ol_search_button">Buscar libros</string>
+    <string name="ol_empty_prompt">Busca por título y opcionalmente autor para rellenar automáticamente los datos del libro.</string>
+    <string name="ol_no_results">No se encontraron resultados en Open Library</string>
+    <string name="ol_pages_label">%1$d págs.</string>
+    <string name="ol_year_label">Año %1$d</string>
+    <string name="ol_isbn_label">ISBN: %1$s</string>
+    <string name="ol_manual_entry">Completar manualmente</string>
+    <string name="ol_prefilled">Datos cargados desde Open Library. Confirma para guardar.</string>
+
+    <!-- Chapters Screen / Tab -->
+    <string name="chapters_title">Guía de lectura</string>
+    <string name="chapters_progress_summary">%1$d de %2$d capítulos (%3$d%%)</string>
+    <string name="chapters_add">Agregar capítulo</string>
+    <string name="chapters_paste">Pegar capítulos</string>
+    <string name="chapters_auto_fetch">Buscar capítulos</string>
+    <string name="chapters_rename">Renombrar capítulo</string>
+    <string name="chapters_title_label">Título del capítulo</string>
+    <string name="chapters_paste_label">Un capítulo por línea (reemplaza la lista)</string>
+    <string name="chapters_paste_hint">Capítulo 1: El inicio\nCapítulo 2: El viaje\nCapítulo 3: El final</string>
+    <string name="chapters_delete_title">Eliminar capítulo</string>
+    <string name="chapters_delete_message">¿Eliminar el capítulo \"%1$s\"? Los demás se renumerarán en orden.</string>
+    <string name="chapters_empty_title">Sin capítulos registrados</string>
+    <string name="chapters_empty_body">Agrega capítulos manualmente, pégalos desde texto, búscalos automáticamente o vincula un archivo EPUB.</string>
+    <string name="chapters_save_first">Guarda el libro antes de gestionar capítulos</string>
+    <string name="chapters_epub_linked_badge">EPUB</string>
+    <string name="msg_chapter_added">Capítulo agregado</string>
+    <string name="msg_chapter_renamed">Capítulo renombrado</string>
+    <string name="msg_chapter_deleted">Capítulo eliminado</string>
+    <string name="msg_chapter_done">Capítulo marcado como terminado</string>
+    <string name="msg_chapter_undone">Capítulo marcado como pendiente</string>
+    <string name="msg_chapters_pasted">Lista de capítulos actualizada (%1$d)</string>
+    <string name="msg_chapters_fetched">Se encontraron y aplicaron %1$d capítulos</string>
+    <string name="msg_chapters_fetch_empty">No se encontró índice de capítulos</string>
+    <string name="error_chapter_empty">El título del capítulo no puede estar vacío</string>
+
+    <!-- EPUB Reader -->
+    <string name="reader_title">Lector EPUB</string>
+    <string name="reader_toc">Índice</string>
+    <string name="reader_settings">Ajustes de lectura</string>
+    <string name="reader_prev">Anterior</string>
+    <string name="reader_next">Siguiente</string>
+    <string name="reader_chapter_progress">Capítulo %1$d / %2$d</string>
+    <string name="reader_font_size">Tamaño de fuente</string>
+    <string name="reader_line_height">Altura de línea</string>
+    <string name="reader_margins">Márgenes</string>
+    <string name="reader_theme">Tema de lectura</string>
+    <string name="reader_theme_light">Claro</string>
+    <string name="reader_theme_sepia">Sepia</string>
+    <string name="reader_theme_dark">Oscuro</string>
+    <string name="reader_mode">Modo de navegación</string>
+    <string name="reader_mode_scroll">Desplazamiento continuo</string>
+    <string name="reader_mode_paged">Por páginas</string>
+    <string name="reader_keep_screen_on">Mantener pantalla encendida</string>
+    <string name="reader_scope_book">Guardar solo para este libro</string>
+    <string name="reader_scope_global">Guardar como predeterminado global</string>
+    <string name="reader_mark_chapter_done">Marcar capítulo terminado</string>
+    <string name="reader_chapter_completed">Capítulo completado</string>
+    <string name="reader_no_epub">Este libro no tiene un archivo EPUB vinculado.</string>
+    <string name="reader_file_missing">No se encontró el archivo EPUB local.</string>
+    <string name="reader_page_counter">Página %1$d / %2$d</string>
+
+    <!-- Settings Screen -->
+    <string name="settings_title">Ajustes</string>
+    <string name="settings_language">Idioma de la aplicación</string>
+    <string name="settings_language_desc">Cambia entre español e inglés en toda la interfaz.</string>
+    <string name="settings_lang_es">Español</string>
+    <string name="settings_lang_en">English</string>
+    <string name="settings_reader_defaults">Preferencias globales del lector</string>
+    <string name="settings_about">Acerca de Biblioteca</string>
+    <string name="settings_about_desc">100% local y sin conexión. Solo se conecta a Open Library cuando buscas libros o índices.</string>
+    <string name="msg_settings_saved">Preferencias guardadas</string>
+
+    <!-- Content descriptions -->
+    <string name="cd_book_cover">Portada de %1$s</string>
+    <string name="cd_star_rating">Estrella %1$d</string>
+    <string name="cd_chapter_checkbox">Marcar capítulo como terminado</string>
+    <string name="cd_more_options">Más opciones</string>
+    <string name="cd_open_epub">Abrir en el lector EPUB</string>
+</resources>

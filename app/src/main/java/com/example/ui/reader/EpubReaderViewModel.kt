@@ -1,0 +1,315 @@
+package com.example.ui.reader
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import com.example.data.epub.ParsedEpub
+import com.example.data.local.Book
+import com.example.data.local.Chapter
+import com.example.data.repository.LibraryRepository
+import com.example.domain.model.BookProgress
+import com.example.domain.model.EpubChapterEntry
+import com.example.domain.model.EpubSpineItem
+import com.example.domain.model.ReaderPosition
+import com.example.domain.model.ReaderSettings
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+sealed interface ReaderError {
+  data object None : ReaderError
+  data object NoEpubLinked : ReaderError
+  data object FileMissing : ReaderError
+  data object ParseFailed : ReaderError
+}
+
+data class EpubReaderUiState(
+  val isLoading: Boolean = true,
+  val error: ReaderError = ReaderError.None,
+  val book: Book? = null,
+  val bookChapters: List<Chapter> = emptyList(),
+  val progress: BookProgress = BookProgress(0, 0, 0, null, false),
+  val tocEntries: List<EpubChapterEntry> = emptyList(),
+  val spineItems: List<EpubSpineItem> = emptyList(),
+  val currentSpineIndex: Int = 0,
+  val currentAnchor: String? = null,
+  val currentScrollY: Int = 0,
+  val currentPageIndex: Int = 0,
+  val totalPagesInChapter: Int = 1,
+  val currentHtml: String = "",
+  val currentHref: String = "",
+  val settings: ReaderSettings = ReaderSettings(),
+  val renderGeneration: Int = 0,
+) {
+  val currentChapterTitle: String
+    get() {
+      val fromToc = tocEntries.firstOrNull { it.spineIndex == currentSpineIndex }?.title
+      val fromBook = bookChapters.firstOrNull { it.epubSpineIndex == currentSpineIndex }?.title
+      return fromToc ?: fromBook ?: spineItems.getOrNull(currentSpineIndex)?.title.orEmpty()
+    }
+
+  val isCurrentLinkedChapterDone: Boolean
+    get() {
+      val linked = bookChapters.filter { it.epubSpineIndex == currentSpineIndex }
+      return linked.isNotEmpty() && linked.all { it.isDone }
+    }
+
+  val displayProgressPercent: Int
+    get() =
+      if (progress.usesChapters) {
+        progress.percent
+      } else if (spineItems.isNotEmpty()) {
+        (((currentSpineIndex + 1).toFloat() / spineItems.size.toFloat()) * 100f).toInt().coerceIn(0, 100)
+      } else {
+        progress.percent
+      }
+}
+
+class EpubReaderViewModel(
+  private val repository: LibraryRepository,
+  private val bookId: Long,
+  private val initialSpineIndex: Int?,
+  private val initialAnchor: String?,
+) : ViewModel() {
+
+  private val _uiState = MutableStateFlow(EpubReaderUiState())
+  val uiState: StateFlow<EpubReaderUiState> = _uiState.asStateFlow()
+
+  private var parsedEpub: ParsedEpub? = null
+  private var lastSavedPosition: ReaderPosition? = null
+
+  init {
+    observeBookAndSettings()
+    loadEpub()
+  }
+
+  private fun observeBookAndSettings() {
+    viewModelScope.launch {
+      repository.observeBookWithProgress(bookId).collect { bwp ->
+        if (bwp != null) {
+          _uiState.update {
+            it.copy(book = bwp.book, bookChapters = bwp.chapters, progress = bwp.progress)
+          }
+        }
+      }
+    }
+    viewModelScope.launch {
+      repository.observeBookReaderSettings(bookId).collect { settings ->
+        val changed = _uiState.value.settings != settings
+        _uiState.update { it.copy(settings = settings) }
+        if (changed && parsedEpub != null) {
+          renderCurrentChapter(preserveOffset = true)
+        }
+      }
+    }
+  }
+
+  private fun loadEpub() {
+    viewModelScope.launch {
+      _uiState.update { it.copy(isLoading = true, error = ReaderError.None) }
+      try {
+        val snapshot = repository.observeBookWithProgress(bookId).first { it != null }
+        val loadedBook = snapshot!!.book
+        _uiState.update {
+          it.copy(book = loadedBook, bookChapters = snapshot.chapters, progress = snapshot.progress)
+        }
+        finishLoad(loadedBook)
+      } catch (_: Exception) {
+        _uiState.update { it.copy(isLoading = false, error = ReaderError.ParseFailed) }
+      }
+    }
+  }
+
+  private suspend fun finishLoad(book: Book) {
+    if (book.epubLocalPath.isNullOrBlank()) {
+      _uiState.update { it.copy(isLoading = false, error = ReaderError.NoEpubLinked) }
+      return
+    }
+    val parsed =
+      runCatching { repository.openParsedEpub(book) }.getOrNull()
+        ?: run {
+          _uiState.update { it.copy(isLoading = false, error = ReaderError.FileMissing) }
+          return
+        }
+    parsedEpub = parsed
+    val spineItems = parsed.metadata.spineItems
+    if (spineItems.isEmpty()) {
+      _uiState.update { it.copy(isLoading = false, error = ReaderError.ParseFailed) }
+      return
+    }
+
+    val savedPos = ReaderPosition.parse(book.lastReadPosition)
+    val startSpine =
+      when {
+        initialSpineIndex != null -> initialSpineIndex.coerceIn(0, spineItems.lastIndex)
+        savedPos != null -> savedPos.spineIndex.coerceIn(0, spineItems.lastIndex)
+        else -> 0
+      }
+    val startAnchor =
+      if (initialSpineIndex != null) initialAnchor else savedPos?.anchor
+    val startScrollY = if (initialSpineIndex != null) 0 else savedPos?.scrollOffsetY ?: 0
+    val startPage = if (initialSpineIndex != null) 0 else savedPos?.pageIndex ?: 0
+
+    _uiState.update {
+      it.copy(
+        isLoading = false,
+        error = ReaderError.None,
+        tocEntries = parsed.metadata.tocEntries,
+        spineItems = spineItems,
+        currentSpineIndex = startSpine,
+        currentAnchor = startAnchor,
+        currentScrollY = startScrollY,
+        currentPageIndex = startPage,
+      )
+    }
+    renderCurrentChapter(preserveOffset = true)
+    persistPosition(startSpine, startScrollY, startPage, startAnchor)
+  }
+
+  fun readResourceBytes(path: String): ByteArray? = parsedEpub?.readResourceBytes(path)
+
+  fun navigateToSpine(spineIndex: Int, anchor: String? = null) {
+    val parsed = parsedEpub ?: return
+    val clamped = spineIndex.coerceIn(0, parsed.metadata.spineItems.lastIndex)
+    _uiState.update {
+      it.copy(
+        currentSpineIndex = clamped,
+        currentAnchor = anchor,
+        currentScrollY = 0,
+        currentPageIndex = 0,
+      )
+    }
+    renderCurrentChapter(preserveOffset = false)
+    persistPosition(clamped, 0, 0, anchor)
+  }
+
+  fun navigateByHref(rawHref: String): Boolean {
+    val parsed = parsedEpub ?: return false
+    val hashIdx = rawHref.indexOf('#')
+    val pathPart = if (hashIdx >= 0) rawHref.substring(0, hashIdx) else rawHref
+    val anchorPart =
+      if (hashIdx >= 0 && hashIdx < rawHref.length - 1) rawHref.substring(hashIdx + 1) else null
+
+    if (pathPart.isBlank() && anchorPart != null) {
+      _uiState.update { it.copy(currentAnchor = anchorPart) }
+      persistPosition(_uiState.value.currentSpineIndex, 0, 0, anchorPart)
+      return true
+    }
+
+    val targetSpine = parsed.findSpineIndexByHref(pathPart) ?: return false
+    navigateToSpine(targetSpine, anchorPart)
+    return true
+  }
+
+  fun goPreviousChapter() {
+    val idx = _uiState.value.currentSpineIndex
+    if (idx > 0) navigateToSpine(idx - 1)
+  }
+
+  fun goNextChapter() {
+    val state = _uiState.value
+    if (state.currentSpineIndex < state.spineItems.lastIndex) {
+      navigateToSpine(state.currentSpineIndex + 1)
+    }
+  }
+
+  fun onPositionChanged(scrollY: Int, pageIndex: Int, totalPages: Int) {
+    _uiState.update {
+      it.copy(
+        currentScrollY = scrollY,
+        currentPageIndex = pageIndex,
+        totalPagesInChapter = totalPages.coerceAtLeast(1),
+      )
+    }
+    persistPosition(
+      spineIndex = _uiState.value.currentSpineIndex,
+      scrollY = scrollY,
+      pageIndex = pageIndex,
+      anchor = _uiState.value.currentAnchor,
+    )
+  }
+
+  fun onChapterEndReached(onAutoMarkedDone: (String) -> Unit) {
+    val spineIdx = _uiState.value.currentSpineIndex
+    viewModelScope.launch {
+      val updated = repository.markChapterDoneBySpineIndex(bookId, spineIdx)
+      if (updated.isNotEmpty()) {
+        onAutoMarkedDone(updated.first().title)
+      }
+    }
+  }
+
+  fun toggleCurrentChapterDone() {
+    val state = _uiState.value
+    val linked = state.bookChapters.filter { it.epubSpineIndex == state.currentSpineIndex }
+    if (linked.isEmpty()) return
+    val newDone = !linked.all { it.isDone }
+    viewModelScope.launch {
+      linked.forEach { ch -> repository.setChapterDone(bookId, ch.id, newDone) }
+    }
+  }
+
+  fun updateSettingsPreview(settings: ReaderSettings) {
+    _uiState.update { it.copy(settings = settings) }
+    if (parsedEpub != null) {
+      renderCurrentChapter(preserveOffset = true)
+    }
+  }
+
+  fun saveSettingsForBook(settings: ReaderSettings, onSaved: () -> Unit) {
+    viewModelScope.launch {
+      repository.preferencesStore.saveBookReaderSettings(bookId, settings)
+      onSaved()
+    }
+  }
+
+  fun saveSettingsGlobally(settings: ReaderSettings, onSaved: () -> Unit) {
+    viewModelScope.launch {
+      repository.preferencesStore.saveGlobalReaderSettings(settings)
+      onSaved()
+    }
+  }
+
+  private fun renderCurrentChapter(preserveOffset: Boolean) {
+    val parsed = parsedEpub ?: return
+    val state = _uiState.value
+    val item = parsed.metadata.spineItems.getOrNull(state.currentSpineIndex) ?: return
+    val rawHtml = parsed.readSpineHtml(state.currentSpineIndex)
+    val rendered =
+      EpubHtmlRenderer.renderChapterHtml(
+        rawXhtml = rawHtml,
+        settings = state.settings,
+        initialAnchor = state.currentAnchor,
+        initialScrollY = if (preserveOffset) state.currentScrollY else 0,
+        initialPageIndex = if (preserveOffset) state.currentPageIndex else 0,
+      )
+    _uiState.update {
+      it.copy(
+        currentHref = item.href,
+        currentHtml = rendered,
+        renderGeneration = it.renderGeneration + 1,
+      )
+    }
+  }
+
+  private fun persistPosition(spineIndex: Int, scrollY: Int, pageIndex: Int, anchor: String?) {
+    val pos = ReaderPosition(spineIndex, scrollY, pageIndex, anchor)
+    if (pos == lastSavedPosition) return
+    lastSavedPosition = pos
+    viewModelScope.launch { repository.saveReaderPosition(bookId, pos) }
+  }
+
+  class Factory(
+    private val repository: LibraryRepository,
+    private val bookId: Long,
+    private val initialSpineIndex: Int?,
+    private val initialAnchor: String?,
+  ) : ViewModelProvider.Factory {
+    @Suppress("UNCHECKED_CAST")
+    override fun <T : ViewModel> create(modelClass: Class<T>): T =
+      EpubReaderViewModel(repository, bookId, initialSpineIndex, initialAnchor) as T
+  }
+}

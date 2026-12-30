@@ -1,0 +1,6 @@
+{
+  "name": "Biblioteca",
+  "description": "Gestor personal de libros, progreso por capítulos y lector EPUB integrado sin conexión.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
