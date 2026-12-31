@@ -735,4 +735,46 @@ class ReaderFeaturesTest {
     assertTrue(html.contains("window.biblitecaGetImageDiagnostics"))
     assertTrue(html.contains("transform: none !important;"))
   }
+
+  @Test
+  fun `adjacent chapter previews populate boundary slide templates, uncollapseMediaAncestors runs, and touchmove checks cancelable`() {
+    val prevHtml =
+      EpubHtmlRenderer.extractChapterPreviewHtml(
+        rawXhtml = "<html><body><div><p>Primero</p><p>Último párrafo anterior.</p></div></body></html>",
+        chapterHref = "OEBPS/Text/cap21.xhtml",
+        fromEnd = true,
+        maxBlocks = 1,
+      )
+    val nextHtml =
+      EpubHtmlRenderer.extractChapterPreviewHtml(
+        rawXhtml = "<html><body><div><h1>Capítulo 22</h1><p>Segundo párrafo.</p></div></body></html>",
+        chapterHref = "OEBPS/Text/cap22.xhtml",
+        fromEnd = false,
+        maxBlocks = 1,
+      )
+    assertTrue(prevHtml.contains("Último párrafo anterior."))
+    assertFalse(prevHtml.contains("Primero"))
+    assertTrue(nextHtml.contains("Capítulo 22"))
+    assertFalse(nextHtml.contains("Segundo párrafo."))
+
+    val rendered =
+      EpubHtmlRenderer.renderChapterHtml(
+        rawXhtml = "<html><body><p>Actual</p></body></html>",
+        settings = ReaderSettings(navigationMode = ReaderNavigationMode.PAGED),
+        initialAnchor = null,
+        initialScrollY = 0,
+        initialPageIndex = 0,
+        hasPrevChapter = true,
+        hasNextChapter = true,
+        prevChapterPreviewHtml = prevHtml,
+        nextChapterPreviewHtml = nextHtml,
+      )
+    assertTrue(rendered.contains("<template id=\"prev-chapter-preview\">$prevHtml</template>"))
+    assertTrue(rendered.contains("<template id=\"next-chapter-preview\">$nextHtml</template>"))
+    assertTrue(rendered.contains("buildAdjacentPreviewNode(false, stageW)"))
+    assertTrue(rendered.contains("buildAdjacentPreviewNode(true, stageW)"))
+    assertTrue(rendered.contains("uncollapseMediaAncestors(container)"))
+    assertTrue(rendered.contains("if (e.cancelable) e.preventDefault();"))
+    assertTrue(rendered.contains("parents: parents"))
+  }
 }

@@ -778,8 +778,39 @@ class EpubReaderViewModel(
     pendingSearchQuote = null
     val entryTurn = pendingEntryTurn
     pendingEntryTurn = null
+    val isPagedMode = state.settings.navigationMode == ReaderNavigationMode.PAGED
+    val prevItem =
+      if (isPagedMode && state.currentSpineIndex > 0) {
+        parsed.metadata.spineItems.getOrNull(state.currentSpineIndex - 1)
+      } else null
+    val nextItem =
+      if (isPagedMode && state.currentSpineIndex < state.spineItems.lastIndex) {
+        parsed.metadata.spineItems.getOrNull(state.currentSpineIndex + 1)
+      } else null
     val rendered =
       parsed.withResourceSession { resourceLookup ->
+        val prevPreviewHtml =
+          if (prevItem != null) {
+            runCatching {
+              EpubHtmlRenderer.extractChapterPreviewHtml(
+                rawXhtml = parsed.readSpineHtml(state.currentSpineIndex - 1),
+                chapterHref = prevItem.href,
+                fromEnd = true,
+                resourceResolver = resourceLookup,
+              )
+            }.getOrDefault("")
+          } else ""
+        val nextPreviewHtml =
+          if (nextItem != null) {
+            runCatching {
+              EpubHtmlRenderer.extractChapterPreviewHtml(
+                rawXhtml = parsed.readSpineHtml(state.currentSpineIndex + 1),
+                chapterHref = nextItem.href,
+                fromEnd = false,
+                resourceResolver = resourceLookup,
+              )
+            }.getOrDefault("")
+          } else ""
         EpubHtmlRenderer.renderChapterHtml(
           rawXhtml = rawHtml,
           settings = state.settings,
@@ -801,6 +832,8 @@ class EpubReaderViewModel(
           hasPrevChapter = state.currentSpineIndex > 0,
           hasNextChapter = state.currentSpineIndex < state.spineItems.lastIndex,
           entryTurn = entryTurn,
+          prevChapterPreviewHtml = prevPreviewHtml,
+          nextChapterPreviewHtml = nextPreviewHtml,
         )
       }
     _uiState.update {

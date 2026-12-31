@@ -99,6 +99,8 @@ object EpubHtmlRenderer {
     hasPrevChapter: Boolean = false,
     hasNextChapter: Boolean = false,
     entryTurn: CrossChapterEntryTurn? = null,
+    prevChapterPreviewHtml: String = "",
+    nextChapterPreviewHtml: String = "",
   ): String {
     val (bgColor, textColor, linkColor) =
       when (settings.theme) {
@@ -323,7 +325,7 @@ object EpubHtmlRenderer {
           height: 100%;
           overflow: hidden;
         }
-        #reader-content, #reader-content-right, .page-clone-content {
+        #reader-content, #reader-content-right, .page-clone-content, .epub-preview-content {
           position: relative;
           display: flow-root !important;
           width: 100%;
@@ -339,7 +341,7 @@ object EpubHtmlRenderer {
           user-select: text;
           will-change: transform;
         }
-        #reader-content *:not(svg):not(svg *), #reader-content-right *:not(svg):not(svg *), .page-clone-content *:not(svg):not(svg *) {
+        #reader-content *:not(svg):not(svg *), #reader-content-right *:not(svg):not(svg *), .page-clone-content *:not(svg):not(svg *), .epub-preview-content *:not(svg):not(svg *) {
           max-width: 100% !important;
           box-sizing: border-box !important;
           page-break-before: auto !important;
@@ -636,7 +638,7 @@ object EpubHtmlRenderer {
             border-radius: 3px;
             padding: 1px 2px;
           }
-          #reader-content img, #reader-content-right img, .page-clone-content img, #curl-overlay img, #mini-carousel-overlay img {
+          #reader-content img, #reader-content-right img, .page-clone-content img, .epub-preview-content img, #curl-overlay img, #mini-carousel-overlay img {
             max-width: 100% !important;
             max-height: calc(100vh - ${topPadPx + bottomPadPx + 24}px) !important;
             width: auto !important;
@@ -651,7 +653,8 @@ object EpubHtmlRenderer {
             display: block !important;
             margin: 10px auto !important;
           }
-          #reader-content .cover, #reader-content .portada, #reader-content .ilustracion, #reader-content .imagen, #reader-content figure {
+          #reader-content .cover, #reader-content .portada, #reader-content .ilustracion, #reader-content .imagen, #reader-content figure,
+          .epub-preview-content .cover, .epub-preview-content .portada, .epub-preview-content .ilustracion, .epub-preview-content .imagen, .epub-preview-content figure {
             display: block !important;
             height: auto !important;
             overflow: visible !important;
@@ -659,7 +662,7 @@ object EpubHtmlRenderer {
             opacity: 1 !important;
             max-width: 100% !important;
           }
-          #reader-content svg, #reader-content-right svg, .page-clone-content svg {
+          #reader-content svg, #reader-content-right svg, .page-clone-content svg, .epub-preview-content svg {
             max-width: 100% !important;
             max-height: calc(100vh - ${topPadPx + bottomPadPx + 24}px) !important;
             width: 100% !important;
@@ -702,6 +705,8 @@ object EpubHtmlRenderer {
           </div>
           <div id="spine-crease"></div>
           $initialOverlayMarkup
+          <template id="prev-chapter-preview">$prevChapterPreviewHtml</template>
+          <template id="next-chapter-preview">$nextChapterPreviewHtml</template>
           <div id="mini-carousel-overlay"></div>
         </div>
         <script>
@@ -1242,6 +1247,7 @@ object EpubHtmlRenderer {
               }
 
               leftWin.style.height = maxPageHeight + 'px';
+              uncollapseMediaAncestors(container);
               void container.offsetHeight;
 
               pageSlices = computePageSlices(leftWin, container, maxPageHeight);
@@ -1608,6 +1614,66 @@ object EpubHtmlRenderer {
               return blank;
             }
 
+            function buildAdjacentPreviewNode(isNext, stageW) {
+              var tplId = isNext ? 'next-chapter-preview' : 'prev-chapter-preview';
+              var tpl = document.getElementById(tplId);
+              if (!tpl || !tpl.innerHTML || !tpl.innerHTML.trim()) {
+                return buildBlankPageNode(stageW);
+              }
+              var wrap = document.createElement('div');
+              wrap.style.position = 'relative';
+              wrap.style.width = stageW + 'px';
+              wrap.style.height = '100%';
+              wrap.style.overflow = 'hidden';
+              wrap.style.backgroundColor = '$bgColor';
+
+              var slotW = isSpread ? pageWidth : stageW;
+              var slot = document.createElement('div');
+              slot.style.position = 'absolute';
+              slot.style.top = '0px';
+              slot.style.bottom = '0px';
+              slot.style.left = (!isNext && isSpread) ? (stageW - slotW) + 'px' : '0px';
+              slot.style.width = slotW + 'px';
+              slot.style.overflow = 'hidden';
+              slot.style.boxSizing = 'border-box';
+              slot.style.paddingTop = TOP_PAD + 'px';
+              slot.style.paddingBottom = BOTTOM_PAD + 'px';
+              slot.style.backgroundColor = '$bgColor';
+
+              var win = document.createElement('div');
+              win.style.position = 'relative';
+              win.style.width = '100%';
+              win.style.height = maxPageHeight + 'px';
+              win.style.overflow = 'hidden';
+
+              var content = document.createElement('div');
+              content.className = 'epub-preview-content';
+              content.innerHTML = tpl.innerHTML;
+              if (!isNext) {
+                content.setAttribute('data-align-tail', '1');
+              }
+              win.appendChild(content);
+              slot.appendChild(win);
+              wrap.appendChild(slot);
+              return wrap;
+            }
+
+            function alignAdjacentPreviewTails(rootNode) {
+              if (!rootNode) return;
+              var tails = rootNode.querySelectorAll('.epub-preview-content');
+              for (var i = 0; i < tails.length; i++) {
+                var el = tails[i];
+                uncollapseMediaAncestors(el);
+                if (el.getAttribute('data-align-tail') === '1') {
+                  var h = Math.ceil(el.scrollHeight || 0);
+                  if (h > maxPageHeight) {
+                    var offset = h - maxPageHeight;
+                    el.style.transform = 'translateY(-' + offset + 'px)';
+                  }
+                }
+              }
+            }
+
             function sanitizeSnapshotHtml(rawHtml) {
               if (!rawHtml) return '';
               if (rawHtml.length <= 900000) return rawHtml;
@@ -1696,15 +1762,17 @@ object EpubHtmlRenderer {
               }
               var stageW = fullViewportWidth;
               boundaryDragMode = -1;
+              var prevNode = buildAdjacentPreviewNode(false, stageW);
               mountSlideShell(
                 overlay,
                 stageW,
                 buildSpreadContentNode(currentPage, stageW),
-                buildBlankPageNode(stageW),
+                prevNode,
                 false,
                 currentPage,
                 currentPage
               );
+              alignAdjacentPreviewTails(prevNode);
               return true;
             }
 
@@ -1718,15 +1786,17 @@ object EpubHtmlRenderer {
               }
               var stageW = fullViewportWidth;
               boundaryDragMode = 1;
+              var nextNode = buildAdjacentPreviewNode(true, stageW);
               mountSlideShell(
                 overlay,
                 stageW,
-                buildBlankPageNode(stageW),
+                nextNode,
                 buildSpreadContentNode(currentPage, stageW),
                 true,
                 currentPage,
                 currentPage
               );
+              alignAdjacentPreviewTails(nextNode);
               return true;
             }
 
@@ -2126,7 +2196,7 @@ object EpubHtmlRenderer {
               }
 
               if (turnActive) {
-                e.preventDefault();
+                if (e.cancelable) e.preventDefault();
                 var now = Date.now();
                 var dt = Math.max(1, now - turnLastTime);
                 turnVelocity = (x - turnLastX) / dt;
@@ -2283,6 +2353,66 @@ object EpubHtmlRenderer {
               }
             }
 
+            function uncollapseMediaAncestors(root) {
+              if (!root || !window.getComputedStyle) return;
+              var maxImgH = Math.max(180, maxPageHeight - 16);
+              var media = root.querySelectorAll('img, svg');
+              for (var i = 0; i < media.length; i++) {
+                var el = media[i];
+                var tag = (el.tagName || '').toLowerCase();
+                el.style.setProperty('max-height', maxImgH + 'px', 'important');
+                el.style.setProperty('max-width', '100%', 'important');
+                el.style.setProperty('visibility', 'visible', 'important');
+                el.style.setProperty('opacity', '1', 'important');
+                if (tag === 'img') {
+                  var imCs = window.getComputedStyle(el);
+                  var pEl = el.parentElement;
+                  var pText = pEl ? (pEl.textContent || '').replace(/\s+/g, '') : '';
+                  if (pText.length === 0 || imCs.display === 'none' || el.getBoundingClientRect().width < 2) {
+                    el.style.setProperty('display', 'block', 'important');
+                    el.style.setProperty('margin', '10px auto', 'important');
+                  }
+                  el.style.setProperty('width', 'auto', 'important');
+                  el.style.setProperty('height', 'auto', 'important');
+                }
+                var cur = el.parentElement;
+                var steps = 0;
+                while (cur && cur !== root && steps < 10) {
+                  var cs = window.getComputedStyle(cur);
+                  var r = cur.getBoundingClientRect();
+                  if (cs.display === 'none') {
+                    cur.style.setProperty('display', 'block', 'important');
+                  }
+                  if (cs.visibility === 'hidden' || cs.visibility === 'collapse') {
+                    cur.style.setProperty('visibility', 'visible', 'important');
+                  }
+                  if (parseFloat(cs.opacity) === 0) {
+                    cur.style.setProperty('opacity', '1', 'important');
+                  }
+                  if (cs.width === '0px' || cs.maxWidth === '0px' || r.width < 2) {
+                    cur.style.setProperty('display', 'block', 'important');
+                    cur.style.setProperty('width', 'auto', 'important');
+                    cur.style.setProperty('max-width', '100%', 'important');
+                  }
+                  if (cs.height === '0px' || cs.maxHeight === '0px') {
+                    cur.style.setProperty('height', 'auto', 'important');
+                    cur.style.setProperty('max-height', 'none', 'important');
+                  }
+                  if (cs.overflow === 'hidden' && (r.height < 2 || r.width < 2)) {
+                    cur.style.setProperty('overflow', 'visible', 'important');
+                  }
+                  if (cs.clip && cs.clip !== 'auto') {
+                    cur.style.setProperty('clip', 'auto', 'important');
+                  }
+                  if (cs.clipPath && cs.clipPath !== 'none') {
+                    cur.style.setProperty('clip-path', 'none', 'important');
+                  }
+                  cur = cur.parentElement;
+                  steps++;
+                }
+              }
+            }
+
             window.biblitecaGetImageDiagnostics = function() {
               try {
                 var rc = document.getElementById('reader-content');
@@ -2296,12 +2426,34 @@ object EpubHtmlRenderer {
                   var cs = window.getComputedStyle(im);
                   var src = im.getAttribute('src') || '';
                   if (src.indexOf('data:') === 0) src = src.substring(0, 42) + '…(' + src.length + 'b)';
+                  var parents = [];
+                  var p = im.parentElement;
+                  var depth = 0;
+                  while (p && p !== rc && depth < 6) {
+                    var pcs = window.getComputedStyle(p);
+                    var pr = p.getBoundingClientRect();
+                    parents.push({
+                      tag: (p.tagName || '').toLowerCase(),
+                      cls: p.className || '',
+                      disp: pcs.display,
+                      wh: pcs.width + '/' + pcs.height,
+                      max: pcs.maxWidth + '/' + pcs.maxHeight,
+                      ov: pcs.overflow,
+                      rect: Math.round(pr.width) + 'x' + Math.round(pr.height),
+                      st: (p.getAttribute('style') || '').substring(0, 80)
+                    });
+                    p = p.parentElement;
+                    depth++;
+                  }
                   imgList.push({
                     src: src,
                     ok: im.complete,
                     nat: im.naturalWidth + 'x' + im.naturalHeight,
                     rect: Math.round(r.width) + 'x' + Math.round(r.height),
-                    css: cs.display + '/' + cs.visibility + '/' + cs.opacity
+                    css: cs.display + '/' + cs.visibility + '/' + cs.opacity,
+                    wh: cs.width + '/' + cs.height,
+                    max: cs.maxWidth + '/' + cs.maxHeight,
+                    parents: parents
                   });
                 }
                 var svgList = [];
@@ -2325,7 +2477,9 @@ object EpubHtmlRenderer {
                 return JSON.stringify({
                   url: window.location.href,
                   scrollH: rc ? Math.ceil(rc.scrollHeight) : 0,
+                  maxPageH: maxPageHeight,
                   pages: totalPages,
+                  sheets: document.styleSheets ? document.styleSheets.length : 0,
                   imgCount: imgs.length,
                   svgCount: svgs.length,
                   imgs: imgList,
@@ -2402,15 +2556,50 @@ object EpubHtmlRenderer {
    *   [resourceResolver] is supplied (avoiding virtual-host interception, CORS, and encoding bugs).
    * - Rewrites CSS `url(...)` image references inside `<style>` blocks and inline `style` attributes.
    */
+  internal fun extractChapterPreviewHtml(
+    rawXhtml: String,
+    chapterHref: String,
+    fromEnd: Boolean,
+    resourceResolver: ((String) -> Pair<String, ByteArray>?)? = null,
+    maxBlocks: Int = 14,
+  ): String {
+    if (rawXhtml.isBlank()) return ""
+    val cleaned =
+      rawXhtml
+        .replace(XML_PI_REGEX, "")
+        .replace(SELF_CLOSING_RAWTEXT_REGEX, "<$1$2></$1>")
+    val parsed = Jsoup.parse(cleaned)
+    parsed.select("script").remove()
+    normalizeEpubImages(
+      parsed,
+      chapterHref = chapterHref,
+      resourceResolver = resourceResolver,
+      allowInlineBase64 = false,
+    )
+    var root: org.jsoup.nodes.Element = parsed.body()
+    // Unwrap a single outer container div/section so we can slice its inner paragraphs cleanly
+    var unwrapCount = 0
+    while (unwrapCount < 3 && root.children().size == 1 && root.children()[0].tagName().lowercase() in setOf("div", "section", "article", "main")) {
+      root = root.children()[0]
+      unwrapCount++
+    }
+    val children = root.children()
+    if (children.isEmpty()) return parsed.body().html().take(24_000)
+    val selected =
+      if (fromEnd) children.takeLast(maxBlocks)
+      else children.take(maxBlocks)
+    val joined = selected.joinToString("\n") { it.outerHtml() }
+    return if (joined.length <= 48_000) joined else ""
+  }
+
   internal fun normalizeEpubImages(
     doc: org.jsoup.nodes.Document,
     chapterHref: String = "",
     resourceResolver: ((String) -> Pair<String, ByteArray>?)? = null,
+    allowInlineBase64: Boolean = true,
   ) {
     val body = doc.body()
     val chapterDir = chapterHref.substringBeforeLast('/', "")
-    val vectorTags =
-      setOf("path", "circle", "rect", "ellipse", "line", "polyline", "polygon", "text", "tspan")
     val dataUriCache = HashMap<String, String?>()
     var totalInlinedBytes = 0
 
@@ -2483,7 +2672,9 @@ object EpubHtmlRenderer {
         }
 
       val exceedsInlineBudget =
-        if (forceDataUri) {
+        if (!allowInlineBase64 && !forceDataUri) {
+          true
+        } else if (forceDataUri) {
           finalBytes.size > 1536 * 1024
         } else {
           finalBytes.size > MAX_INLINE_IMAGE_BYTES ||
