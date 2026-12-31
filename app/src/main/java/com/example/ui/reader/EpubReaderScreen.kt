@@ -1,13 +1,23 @@
 package com.example.ui.reader
 
 import android.annotation.SuppressLint
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.view.ActionMode
 import android.view.KeyEvent
+import android.view.Menu
+import android.view.MenuItem
+import android.view.View
 import android.view.WindowManager
+import android.graphics.Rect
 import android.webkit.JavascriptInterface
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -16,63 +26,28 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.ArrowForward
-import androidx.compose.material.icons.automirrored.filled.FormatListBulleted
-import androidx.compose.material.icons.filled.Bookmark
-import androidx.compose.material.icons.filled.Bookmarks
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.outlined.Bookmarks
-import androidx.compose.material.icons.outlined.CheckCircle
-import androidx.compose.material.icons.outlined.Delete
-import androidx.compose.material.icons.outlined.TextFields
-import androidx.compose.material3.Button
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.PrimaryTabRow
-import androidx.compose.material3.Slider
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
-import androidx.compose.material3.Tab
-import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -90,13 +65,12 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -107,29 +81,47 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.MainActivity
 import com.example.R
 import com.example.data.epub.EpubParser
+import com.example.data.remote.LookupResult
+import com.example.data.remote.ReaderLookupService
 import com.example.domain.model.BookmarkSide
-import com.example.domain.model.ReaderBookmark
+import com.example.domain.model.HighlightColor
+import com.example.domain.model.ReaderHighlight
 import com.example.domain.model.ReaderNavigationMode
-import com.example.domain.model.ReaderSettings
 import com.example.domain.model.ReaderTheme
 import com.example.ui.components.BlockingLoadingOverlay
 import com.example.ui.components.EInkCleanseFlashOverlay
 import com.example.ui.components.EmptyStateView
-import com.example.ui.components.ReaderFontFamilySelector
 import com.example.ui.components.findActivity
 import com.example.ui.components.readBundledReaderFontBytes
+import com.example.ui.components.shareHighlightWithNote
 import com.example.ui.theme.LocalEInkMode
 import java.io.ByteArrayInputStream
 import java.net.URLDecoder
 import java.nio.charset.StandardCharsets
+import java.util.Locale
 import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
+import org.json.JSONObject
 
 private val BookmarkRibbonRed = Color(0xFFE12226)
 private val BookmarkRibbonDarkRed = Color(0xFFB31418)
 private val BookmarkRibbonBrightRed = Color(0xFFEF3539)
 
-@OptIn(ExperimentalMaterial3Api::class)
+private data class NoteEditorRequest(
+  val existingId: String?,
+  val quote: String,
+  val initialNote: String,
+  val initialColor: HighlightColor,
+  val chapterTitle: String = "",
+)
+
+private data class LookupSheetState(
+  val title: String,
+  val query: String,
+  val isTranslate: Boolean,
+  val result: LookupResult,
+)
+
 @Composable
 fun EpubReaderScreen(
   viewModel: EpubReaderViewModel,
@@ -143,16 +135,38 @@ fun EpubReaderScreen(
   val context = LocalContext.current
 
   var chromeVisible by remember { mutableStateOf(false) }
+  var showAaPopover by remember { mutableStateOf(false) }
   var showNavigationSheet by remember { mutableStateOf(false) }
-  var navigationSheetTab by remember { mutableIntStateOf(0) } // 0 = TOC, 1 = Bookmarks
-  var showSettingsSheet by remember { mutableStateOf(false) }
+  var navigationSheetTab by remember { mutableIntStateOf(0) } // 0 = TOC, 1 = Bookmarks, 2 = Notes
+  var showSearchSheet by remember { mutableStateOf(false) }
+  var initialSearchQuery by remember { mutableStateOf("") }
+  var selectionAnchor by remember { mutableStateOf<TextSelectionAnchor?>(null) }
+  var noteEditorRequest by remember { mutableStateOf<NoteEditorRequest?>(null) }
+  var lookupSheet by remember { mutableStateOf<LookupSheetState?>(null) }
+
   var webViewRef by remember { mutableStateOf<WebView?>(null) }
   var lastRenderedGen by remember { mutableIntStateOf(-1) }
   var eInkFlashTrigger by remember { mutableIntStateOf(0) }
   var lastObservedSpine by remember { mutableIntStateOf(-1) }
 
+  // Pass localized footer templates to ViewModel
+  val footerOne = stringResource(R.string.reader_pages_left_one)
+  val footerMany = remember(context) { context.resources.getString(R.string.reader_pages_left_many) }
+  val footerLast = stringResource(R.string.reader_last_page_in_chapter)
+  LaunchedEffect(footerOne, footerMany, footerLast) {
+    viewModel.setFooterLabels(footerOne, footerMany, footerLast)
+  }
+
   LaunchedEffect(eInkMode) {
     viewModel.setEInkMode(eInkMode)
+  }
+
+  // Keep subtle footer percentage in sync as user flips pages or weights finish loading
+  LaunchedEffect(state.displayProgressPercent, webViewRef) {
+    webViewRef?.evaluateJavascript(
+      "if(window.biblitecaUpdateFooterPercent){window.biblitecaUpdateFooterPercent(${state.displayProgressPercent});}",
+      null,
+    )
   }
 
   LaunchedEffect(state.currentSpineIndex, state.currentHtml.isNotEmpty()) {
@@ -161,9 +175,7 @@ fun EpubReaderScreen(
         lastObservedSpine = state.currentSpineIndex
       } else if (state.currentSpineIndex != lastObservedSpine) {
         lastObservedSpine = state.currentSpineIndex
-        if (eInkMode) {
-          eInkFlashTrigger++
-        }
+        if (eInkMode) eInkFlashTrigger++
       }
     }
   }
@@ -172,9 +184,32 @@ fun EpubReaderScreen(
   val settingsSavedMsg = stringResource(R.string.msg_settings_saved)
   val bookmarkAddedMsg = stringResource(R.string.reader_bookmark_added)
   val bookmarkRemovedMsg = stringResource(R.string.reader_bookmark_removed)
+  val copiedMsg = stringResource(R.string.reader_copied)
+  val highlightSavedMsg = stringResource(R.string.reader_highlight_saved)
+  val highlightDeletedMsg = stringResource(R.string.reader_highlight_deleted)
+  val noteSavedMsg = stringResource(R.string.reader_note_saved)
+  val defineTitle = stringResource(R.string.reader_define_title)
+  val translateTitle = stringResource(R.string.reader_translate_title)
+  val shareNoteLabel = stringResource(R.string.highlight_share_note_label)
+  val shareChooserTitle = stringResource(R.string.highlight_share_chooser_title)
 
   val showChrome = chromeVisible || state.error != ReaderError.None
-  val showSystemBars = showChrome || showNavigationSheet || showSettingsSheet
+  val showSystemBars =
+    showChrome || showNavigationSheet || showAaPopover || showSearchSheet || lookupSheet != null
+
+  // Back button closes active reader overlays gracefully before leaving the book
+  BackHandler(
+    enabled = showAaPopover || selectionAnchor != null || chromeVisible
+  ) {
+    when {
+      showAaPopover -> showAaPopover = false
+      selectionAnchor != null -> {
+        selectionAnchor = null
+        webViewRef?.evaluateJavascript("window.biblitecaClearSelection()", null)
+      }
+      chromeVisible -> chromeVisible = false
+    }
+  }
 
   // Toggle immersive full-screen system bars cleanly without resizing the WebView
   LaunchedEffect(showSystemBars, state.settings.theme, eInkMode) {
@@ -192,9 +227,22 @@ fun EpubReaderScreen(
     }
   }
 
+  // Apply custom per-reader screen brightness from Iluminación tab
+  LaunchedEffect(state.settings.brightness) {
+    val window = context.findActivity()?.window ?: return@LaunchedEffect
+    val lp = window.attributes
+    lp.screenBrightness =
+      if (state.settings.brightness < 0f) WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+      else state.settings.brightness.coerceIn(0.05f, 1f)
+    window.attributes = lp
+  }
+
   DisposableEffect(Unit) {
     onDispose {
       val window = context.findActivity()?.window ?: return@onDispose
+      val lp = window.attributes
+      lp.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+      window.attributes = lp
       WindowCompat.getInsetsController(window, window.decorView)
         .show(WindowInsetsCompat.Type.systemBars())
     }
@@ -211,7 +259,6 @@ fun EpubReaderScreen(
     onDispose { window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
   }
 
-  // Book page background/foreground stay untouched even in E-Ink mode
   val readerBg =
     when (state.settings.theme) {
       ReaderTheme.LIGHT -> Color(0xFFFAF7F2)
@@ -224,10 +271,10 @@ fun EpubReaderScreen(
       ReaderTheme.SEPIA -> Color(0xFF3A2C1D)
       ReaderTheme.DARK -> Color(0xFFE6E0D6)
     }
-  val chromeBg = if (eInkMode) MaterialTheme.colorScheme.surface else readerBg
-  val chromeFg = if (eInkMode) MaterialTheme.colorScheme.onSurface else readerFg
-
-  val pageStep = if (state.isTwoPageSpreadActive) 2 else 1
+  val chromeBg =
+    if (eInkMode) androidx.compose.material3.MaterialTheme.colorScheme.surface else readerBg
+  val chromeFg =
+    if (eInkMode) androidx.compose.material3.MaterialTheme.colorScheme.onSurface else readerFg
 
   val navigateForward: () -> Unit = {
     val wv = webViewRef
@@ -239,9 +286,7 @@ fun EpubReaderScreen(
           "window.biblitecaScrollPageDown()"
         }
       wv.evaluateJavascript(js) { result ->
-        if (result != "true") {
-          viewModel.goNextChapter()
-        }
+        if (result == "\"boundary\"") viewModel.goNextChapter()
       }
     } else {
       viewModel.goNextChapter()
@@ -258,12 +303,10 @@ fun EpubReaderScreen(
           "window.biblitecaScrollPageUp()"
         }
       wv.evaluateJavascript(js) { result ->
-        if (result != "true") {
-          viewModel.goPreviousChapter()
-        }
+        if (result == "\"boundary\"") viewModel.goPreviousChapter(openAtLastPage = true)
       }
     } else {
-      viewModel.goPreviousChapter()
+      viewModel.goPreviousChapter(openAtLastPage = true)
     }
   }
 
@@ -271,7 +314,13 @@ fun EpubReaderScreen(
   val latestNavigateBackward by rememberUpdatedState(navigateBackward)
   val latestCanUseVolumeKeys by
     rememberUpdatedState(
-      state.error == ReaderError.None && !showNavigationSheet && !showSettingsSheet && !state.isLoading
+      state.error == ReaderError.None &&
+        !showNavigationSheet &&
+        !showAaPopover &&
+        !showSearchSheet &&
+        noteEditorRequest == null &&
+        lookupSheet == null &&
+        !state.isLoading
     )
 
   // Hardware Volume Down = next page, Volume Up = previous page while reading
@@ -285,6 +334,7 @@ fun EpubReaderScreen(
           KeyEvent.KEYCODE_VOLUME_DOWN -> {
             if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
               chromeVisible = false
+              selectionAnchor = null
               latestNavigateForward()
             }
             true
@@ -292,6 +342,7 @@ fun EpubReaderScreen(
           KeyEvent.KEYCODE_VOLUME_UP -> {
             if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
               chromeVisible = false
+              selectionAnchor = null
               latestNavigateBackward()
             }
             true
@@ -300,16 +351,65 @@ fun EpubReaderScreen(
         }
       }
     }
-    onDispose {
-      activity?.readerKeyEventHandler = null
+    onDispose { activity?.readerKeyEventHandler = null }
+  }
+
+  fun applyHighlightToWebView(highlight: ReaderHighlight) {
+    val jsId = JSONObject.quote(highlight.id)
+    val jsQuote = JSONObject.quote(highlight.quote)
+    val jsColor = JSONObject.quote(highlight.color.cssHex)
+    webViewRef?.evaluateJavascript(
+      "if(window.biblitecaApplyHighlight){window.biblitecaApplyHighlight($jsId,$jsQuote,$jsColor);}",
+      null,
+    )
+  }
+
+  fun removeHighlightFromWebView(id: String) {
+    val jsId = JSONObject.quote(id)
+    webViewRef?.evaluateJavascript(
+      "if(window.biblitecaRemoveHighlight){window.biblitecaRemoveHighlight($jsId);}",
+      null,
+    )
+  }
+
+  fun findAndJumpInWebView(quote: String) {
+    val jsQuote = JSONObject.quote(quote)
+    webViewRef?.evaluateJavascript(
+      "if(window.biblitecaFindAndJump){window.biblitecaFindAndJump($jsQuote);}",
+      null,
+    )
+  }
+
+  val density = LocalDensity.current
+  val cutoutTopDp = with(density) { WindowInsets.displayCutout.getTop(this).toDp().value.roundToInt() }
+  val statusTopDp = with(density) { WindowInsets.statusBars.getTop(this).toDp().value.roundToInt() }
+  val navBottomDp =
+    with(density) {
+      maxOf(
+        WindowInsets.displayCutout.getBottom(this),
+        WindowInsets.navigationBars.getBottom(this),
+      ).toDp().value.roundToInt()
     }
+  var stableTopInsetDp by remember { mutableIntStateOf(0) }
+  var stableBottomInsetDp by remember { mutableIntStateOf(0) }
+  val computedTopDp = maxOf(cutoutTopDp, statusTopDp)
+  if (computedTopDp > stableTopInsetDp) stableTopInsetDp = computedTopDp
+  if (navBottomDp > stableBottomInsetDp) stableBottomInsetDp = navBottomDp
+
+  LaunchedEffect(stableTopInsetDp, stableBottomInsetDp) {
+    viewModel.setSafeInsets(
+      topDp = maxOf(stableTopInsetDp, 24),
+      bottomDp = maxOf(stableBottomInsetDp, 12),
+    )
   }
 
   Box(modifier = modifier.fillMaxSize().background(readerBg)) {
-    // Full-screen reading canvas (never resized when toggling chrome to prevent re-pagination jumps)
-    BoxWithConstraints(modifier = Modifier.fillMaxSize().displayCutoutPadding()) {
+    // Full-bleed edge-to-edge paper surface (extends behind notch); text padding inside HTML clears cutout & footer
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
       val isLandscape = maxWidth > maxHeight
       val pageAreaHeight = maxHeight
+      val containerWidth = maxWidth
+      val containerHeight = maxHeight
 
       LaunchedEffect(isLandscape) {
         viewModel.setLandscape(isLandscape)
@@ -351,141 +451,171 @@ fun EpubReaderScreen(
               onPositionChanged = { y, p, total -> viewModel.onPositionChanged(y, p, total) },
               onChapterEnd = {
                 viewModel.onChapterEndReached { title ->
-                  scope.launch {
-                    snackbarHostState.showSnackbar("$chapterDoneMsg: $title")
-                  }
+                  scope.launch { snackbarHostState.showSnackbar("$chapterDoneMsg: $title") }
                 }
               },
               onChapterBoundarySwipe = { dir ->
-                if (dir > 0) viewModel.goNextChapter() else viewModel.goPreviousChapter()
+                if (dir > 0) viewModel.goNextChapter()
+                else viewModel.goPreviousChapter(openAtLastPage = true)
               },
               onTapZone = { zone ->
-                when (zone) {
-                  "center" -> chromeVisible = !chromeVisible
-                  "right" -> {
-                    chromeVisible = false
-                    navigateForward()
-                  }
-                  "left" -> {
-                    chromeVisible = false
-                    navigateBackward()
+                if (selectionAnchor != null) {
+                  selectionAnchor = null
+                  webViewRef?.evaluateJavascript("window.biblitecaClearSelection()", null)
+                } else if (showAaPopover) {
+                  showAaPopover = false
+                } else {
+                  when (zone) {
+                    "center" -> chromeVisible = !chromeVisible
+                    "right" -> {
+                      chromeVisible = false
+                      navigateForward()
+                    }
+                    "left" -> {
+                      chromeVisible = false
+                      navigateBackward()
+                    }
                   }
                 }
               },
               onEInkRefresh = {
-                if (eInkMode) {
-                  eInkFlashTrigger++
+                if (eInkMode) eInkFlashTrigger++
+              },
+              onTextSelected = { text, topF, bottomF, centerXF ->
+                chromeVisible = false
+                showAaPopover = false
+                selectionAnchor = TextSelectionAnchor(text, topF, bottomF, centerXF)
+              },
+              onSelectionCleared = {
+                selectionAnchor = null
+              },
+              onHighlightTapped = { id ->
+                val hl = viewModel.findHighlightById(id)
+                if (hl != null) {
+                  selectionAnchor = null
+                  noteEditorRequest =
+                    NoteEditorRequest(
+                      existingId = hl.id,
+                      quote = hl.quote,
+                      initialNote = hl.note,
+                      initialColor = hl.color,
+                      chapterTitle = hl.chapterTitle.ifBlank { state.currentChapterTitle },
+                    )
                 }
+              },
+              onPagePreviewsReady = { json ->
+                viewModel.onPagePreviewsReady(json)
               },
               modifier = Modifier.fillMaxSize(),
             )
 
-            // Bookmark ribbons & corner touch zones overlaid ONLY on the reading page area
-            if (state.isTwoPageSpreadActive) {
-              val leftDesc = stringResource(R.string.cd_bookmark_corner_left)
-              val rightDesc = stringResource(R.string.cd_bookmark_corner_right)
-
-              // Full-height red ribbon on left side of central spine
-              AnimatedBookmarkRibbon(
-                visible = state.isLeftBookmarkActive,
-                ribbonWidth = 20.dp,
-                ribbonHeight = (pageAreaHeight * 0.96f).coerceAtLeast(120.dp),
-                modifier =
-                  Modifier.align(Alignment.TopCenter)
-                    .offset(x = (-12).dp)
-                    .testTag("reader_ribbon_left"),
-              )
-
-              // Full-height red ribbon on right side of central spine
-              AnimatedBookmarkRibbon(
-                visible = state.isRightBookmarkActive,
-                ribbonWidth = 20.dp,
-                ribbonHeight = (pageAreaHeight * 0.96f).coerceAtLeast(120.dp),
-                modifier =
-                  Modifier.align(Alignment.TopCenter)
-                    .offset(x = 12.dp)
-                    .testTag("reader_ribbon_right"),
-              )
-
-              // Top-left corner tap zone for left page
-              Box(
-                modifier =
-                  Modifier.align(Alignment.TopStart)
-                    .size(64.dp)
-                    .semantics { contentDescription = leftDesc }
-                    .clickable(
-                      interactionSource = remember { MutableInteractionSource() },
-                      indication = null,
-                      role = Role.Button,
-                    ) {
-                      viewModel.toggleBookmark(BookmarkSide.LEFT) { added ->
-                        scope.launch {
-                          snackbarHostState.showSnackbar(
-                            if (added) bookmarkAddedMsg else bookmarkRemovedMsg
-                          )
-                        }
+            // Bookmark ribbons & corner touch zones (hidden when chrome carousel is open)
+            if (!showChrome) {
+              Box(modifier = Modifier.fillMaxSize().displayCutoutPadding()) {
+                BookmarkOverlayZones(
+                  state = state,
+                  pageAreaHeight = pageAreaHeight,
+                  onToggleSide = { side ->
+                    viewModel.toggleBookmark(side) { added ->
+                      scope.launch {
+                        snackbarHostState.showSnackbar(
+                          if (added) bookmarkAddedMsg else bookmarkRemovedMsg
+                        )
                       }
                     }
-                    .testTag("reader_bookmark_corner_left"),
-              )
-
-              // Top-right corner tap zone for right page
-              if (state.hasRightSpreadPage) {
-                Box(
-                  modifier =
-                    Modifier.align(Alignment.TopEnd)
-                      .size(64.dp)
-                      .semantics { contentDescription = rightDesc }
-                      .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        role = Role.Button,
-                      ) {
-                        viewModel.toggleBookmark(BookmarkSide.RIGHT) { added ->
-                          scope.launch {
-                            snackbarHostState.showSnackbar(
-                              if (added) bookmarkAddedMsg else bookmarkRemovedMsg
-                            )
-                          }
-                        }
-                      }
-                      .testTag("reader_bookmark_corner_right"),
+                  },
                 )
               }
-            } else {
-              val singleDesc = stringResource(R.string.cd_bookmark_corner)
+            }
 
-              // Small animated red ribbon in top-right corner (portrait / single-page)
-              AnimatedBookmarkRibbon(
-                visible = state.isSingleBookmarkActive,
-                ribbonWidth = 22.dp,
-                ribbonHeight = 46.dp,
-                modifier =
-                  Modifier.align(Alignment.TopEnd)
-                    .padding(end = 18.dp)
-                    .testTag("reader_ribbon_single"),
-              )
+            // Play Books–style floating selection popup anchored near highlighted text
+            val sel = selectionAnchor
+            if (sel != null) {
+              val popupWidth = 236.dp
+              val popupHeight = 296.dp
+              val xOffset =
+                (containerWidth * sel.centerXFraction - popupWidth / 2)
+                  .coerceIn(12.dp, (containerWidth - popupWidth - 12.dp).coerceAtLeast(12.dp))
+              val preferBelow = sel.bottomFraction < 0.56f
+              val yOffset =
+                if (preferBelow) {
+                  (containerHeight * sel.bottomFraction + 10.dp)
+                    .coerceIn(16.dp, (containerHeight - popupHeight - 16.dp).coerceAtLeast(16.dp))
+                } else {
+                  (containerHeight * sel.topFraction - popupHeight - 10.dp)
+                    .coerceIn(16.dp, (containerHeight - popupHeight - 16.dp).coerceAtLeast(16.dp))
+                }
 
-              // Top-right corner ONLY touch zone
-              Box(
-                modifier =
-                  Modifier.align(Alignment.TopEnd)
-                    .size(60.dp)
-                    .semantics { contentDescription = singleDesc }
-                    .clickable(
-                      interactionSource = remember { MutableInteractionSource() },
-                      indication = null,
-                      role = Role.Button,
-                    ) {
-                      viewModel.toggleBookmark(BookmarkSide.SINGLE) { added ->
-                        scope.launch {
-                          snackbarHostState.showSnackbar(
-                            if (added) bookmarkAddedMsg else bookmarkRemovedMsg
-                          )
-                        }
-                      }
-                    }
-                    .testTag("reader_bookmark_corner_single"),
+              ReaderSelectionPopup(
+                onSelectHighlightColor = { color ->
+                  val saved = viewModel.saveHighlight(quote = sel.text, color = color)
+                  applyHighlightToWebView(saved)
+                  selectionAnchor = null
+                  webViewRef?.evaluateJavascript("window.biblitecaClearSelection()", null)
+                  scope.launch { snackbarHostState.showSnackbar(highlightSavedMsg) }
+                },
+                onAddNote = {
+                  val quoteText = sel.text
+                  selectionAnchor = null
+                  webViewRef?.evaluateJavascript("window.biblitecaClearSelection()", null)
+                  noteEditorRequest =
+                    NoteEditorRequest(
+                      existingId = null,
+                      quote = quoteText,
+                      initialNote = "",
+                      initialColor = HighlightColor.YELLOW,
+                      chapterTitle = state.currentChapterTitle,
+                    )
+                },
+                onDefine = {
+                  val quoteText = sel.text
+                  selectionAnchor = null
+                  webViewRef?.evaluateJavascript("window.biblitecaClearSelection()", null)
+                  val lang = Locale.getDefault().language
+                  lookupSheet =
+                    LookupSheetState(
+                      title = defineTitle,
+                      query = quoteText,
+                      isTranslate = false,
+                      result = LookupResult.Loading,
+                    )
+                  scope.launch {
+                    val res = ReaderLookupService.defineWord(quoteText, lang)
+                    lookupSheet = lookupSheet?.copy(result = res)
+                  }
+                },
+                onTranslate = {
+                  val quoteText = sel.text
+                  selectionAnchor = null
+                  webViewRef?.evaluateJavascript("window.biblitecaClearSelection()", null)
+                  val lang = Locale.getDefault().language
+                  lookupSheet =
+                    LookupSheetState(
+                      title = translateTitle,
+                      query = quoteText,
+                      isTranslate = true,
+                      result = LookupResult.Loading,
+                    )
+                  scope.launch {
+                    val res = ReaderLookupService.translateText(quoteText, lang)
+                    lookupSheet = lookupSheet?.copy(result = res)
+                  }
+                },
+                onCopy = {
+                  val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                  cm?.setPrimaryClip(ClipData.newPlainText("Biblioteca", sel.text))
+                  selectionAnchor = null
+                  webViewRef?.evaluateJavascript("window.biblitecaClearSelection()", null)
+                  scope.launch { snackbarHostState.showSnackbar(copiedMsg) }
+                },
+                onSearchInBook = {
+                  val queryText = sel.text.trim().take(60)
+                  selectionAnchor = null
+                  webViewRef?.evaluateJavascript("window.biblitecaClearSelection()", null)
+                  initialSearchQuery = queryText
+                  showSearchSheet = true
+                },
+                modifier = Modifier.offset(x = xOffset, y = yOffset),
               )
             }
           }
@@ -493,123 +623,71 @@ fun EpubReaderScreen(
       }
     }
 
-    // Overlaid Top Reader Bar (starts hidden, toggles on center tap)
-    val topBarContent: @Composable () -> Unit = {
-      Surface(
-        color = chromeBg,
-        tonalElevation = if (eInkMode) 0.dp else 3.dp,
-        shadowElevation = if (eInkMode) 0.dp else 4.dp,
-        modifier = Modifier.fillMaxWidth().testTag("reader_top_bar"),
-      ) {
-        Column(modifier = Modifier.fillMaxWidth().statusBarsPadding()) {
-          TopAppBar(
-            title = {
-              Column {
-                Text(
-                  text = state.book?.title ?: stringResource(R.string.reader_title),
-                  style = MaterialTheme.typography.titleMedium,
-                  color = chromeFg,
-                  maxLines = 1,
-                  overflow = TextOverflow.Ellipsis,
-                )
-                if (state.currentChapterTitle.isNotBlank()) {
-                  Text(
-                    text = state.currentChapterTitle,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = chromeFg.copy(alpha = 0.72f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                  )
-                }
-              }
-            },
-            navigationIcon = {
-              IconButton(onClick = onBack, modifier = Modifier.testTag("reader_back_button")) {
-                Icon(
-                  Icons.AutoMirrored.Filled.ArrowBack,
-                  contentDescription = stringResource(R.string.action_back),
-                  tint = chromeFg,
-                )
-              }
-            },
-            actions = {
-              if (state.bookChapters.any { it.epubSpineIndex == state.currentSpineIndex }) {
-                IconButton(
-                  onClick = { viewModel.toggleCurrentChapterDone() },
-                  modifier = Modifier.testTag("reader_toggle_done_button"),
-                ) {
-                  Icon(
-                    imageVector =
-                      if (state.isCurrentLinkedChapterDone) Icons.Filled.CheckCircle
-                      else Icons.Outlined.CheckCircle,
-                    contentDescription = stringResource(R.string.reader_mark_chapter_done),
-                    tint =
-                      if (state.isCurrentLinkedChapterDone) MaterialTheme.colorScheme.primary
-                      else chromeFg,
-                  )
-                }
-              }
-              IconButton(
-                onClick = {
-                  navigationSheetTab = 1
-                  showNavigationSheet = true
-                },
-                modifier = Modifier.testTag("reader_bookmarks_button"),
-              ) {
-                Icon(
-                  imageVector =
-                    if (state.bookmarks.isNotEmpty()) Icons.Filled.Bookmarks
-                    else Icons.Outlined.Bookmarks,
-                  contentDescription = stringResource(R.string.reader_bookmarks),
-                  tint =
-                    if (state.bookmarks.isNotEmpty()) {
-                      if (eInkMode) chromeFg else BookmarkRibbonRed
-                    } else {
-                      chromeFg
-                    },
-                )
-              }
-              IconButton(
-                onClick = {
-                  navigationSheetTab = 0
-                  showNavigationSheet = true
-                },
-                modifier = Modifier.testTag("reader_toc_button"),
-              ) {
-                Icon(
-                  Icons.AutoMirrored.Filled.FormatListBulleted,
-                  contentDescription = stringResource(R.string.reader_toc),
-                  tint = chromeFg,
-                )
-              }
-              IconButton(
-                onClick = { showSettingsSheet = true },
-                modifier = Modifier.testTag("reader_settings_button"),
-              ) {
-                Icon(
-                  Icons.Outlined.TextFields,
-                  contentDescription = stringResource(R.string.reader_settings),
-                  tint = chromeFg,
-                )
-              }
-            },
-            colors = TopAppBarDefaults.topAppBarColors(containerColor = chromeBg),
-          )
-          HorizontalDivider(
-            thickness = 1.dp,
-            color =
-              if (eInkMode) MaterialTheme.colorScheme.outline
-              else chromeFg.copy(alpha = 0.12f),
-          )
-        }
+    // Play Books–style Center Mini-Page Carousel when chrome is visible in paged mode
+    val showMiniCarousel =
+      showChrome &&
+        !showAaPopover &&
+        state.error == ReaderError.None &&
+        state.settings.navigationMode == ReaderNavigationMode.PAGED &&
+        state.totalPagesInChapter > 0
+    if (eInkMode) {
+      if (showMiniCarousel) {
+        ReaderMiniPageCarousel(
+          state = state,
+          pageBg = readerBg,
+          pageFg = readerFg,
+          onSelectPage = { pageIdx ->
+            chromeVisible = false
+            webViewRef?.evaluateJavascript("window.biblitecaGoToPage($pageIdx)", null)
+          },
+          onDismissBackdrop = { chromeVisible = false },
+        )
       }
+    } else {
+      AnimatedVisibility(
+        visible = showMiniCarousel,
+        enter = fadeIn(),
+        exit = fadeOut(),
+      ) {
+        ReaderMiniPageCarousel(
+          state = state,
+          pageBg = readerBg,
+          pageFg = readerFg,
+          onSelectPage = { pageIdx ->
+            chromeVisible = false
+            webViewRef?.evaluateJavascript("window.biblitecaGoToPage($pageIdx)", null)
+          },
+          onDismissBackdrop = { chromeVisible = false },
+        )
+      }
+    }
+
+    // Top Chrome Bar (Back, Search, Aa, ⋮)
+    val topBarComposable: @Composable () -> Unit = {
+      ReaderTopChromeBar(
+        state = state,
+        chromeBg = chromeBg,
+        chromeFg = chromeFg,
+        aaActive = showAaPopover,
+        onBack = onBack,
+        onOpenSearch = {
+          showAaPopover = false
+          initialSearchQuery = ""
+          showSearchSheet = true
+        },
+        onToggleAaPopover = { showAaPopover = !showAaPopover },
+        onOpenNavigationTab = { tab ->
+          showAaPopover = false
+          navigationSheetTab = tab
+          showNavigationSheet = true
+        },
+        onToggleChapterDone = { viewModel.toggleCurrentChapterDone() },
+      )
     }
 
     if (eInkMode) {
       if (showChrome) {
-        Box(modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth()) {
-          topBarContent()
-        }
+        Box(modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth()) { topBarComposable() }
       }
     } else {
       AnimatedVisibility(
@@ -618,117 +696,75 @@ fun EpubReaderScreen(
         exit = fadeOut() + slideOutVertically { -it },
         modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth(),
       ) {
-        topBarContent()
+        topBarComposable()
       }
     }
 
-    // Overlaid Bottom Reader Progress Bar
-    val showBottomBar = showChrome && state.error == ReaderError.None && state.spineItems.isNotEmpty()
-    val bottomBarContent: @Composable () -> Unit = {
-      Surface(
-        color = chromeBg,
-        tonalElevation = if (eInkMode) 0.dp else 3.dp,
-        shadowElevation = if (eInkMode) 0.dp else 6.dp,
-        border = if (eInkMode) BorderStroke(1.dp, MaterialTheme.colorScheme.outline) else null,
-        modifier = Modifier.fillMaxWidth().testTag("reader_bottom_bar"),
+    // Floating Play Books–style "Aa" Popover (Texto | Iluminación)
+    if (showAaPopover && showChrome) {
+      Box(
+        modifier =
+          Modifier.fillMaxSize()
+            .clickable(
+              interactionSource = remember { MutableInteractionSource() },
+              indication = null,
+            ) { showAaPopover = false },
       ) {
-        Column(
+        Box(
           modifier =
-            Modifier.fillMaxWidth()
-              .navigationBarsPadding()
-              .padding(horizontal = 16.dp, vertical = 10.dp),
+            Modifier.align(Alignment.TopEnd)
+              .statusBarsPadding()
+              .padding(top = 64.dp, end = 12.dp, start = 12.dp)
+              .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+              ) {},
         ) {
-          LinearProgressIndicator(
-            progress = { (state.displayProgressPercent / 100f).coerceIn(0f, 1f) },
-            modifier = Modifier.fillMaxWidth().height(5.dp),
+          ReaderAppearancePopover(
+            current = state.settings,
+            onPreviewChange = { viewModel.updateSettingsPreview(it) },
+            onSaveBook = { s ->
+              viewModel.saveSettingsForBook(s) {
+                showAaPopover = false
+                scope.launch { snackbarHostState.showSnackbar(settingsSavedMsg) }
+              }
+            },
+            onSaveGlobal = { s ->
+              viewModel.saveSettingsGlobally(s) {
+                showAaPopover = false
+                scope.launch { snackbarHostState.showSnackbar(settingsSavedMsg) }
+              }
+            },
           )
-          Spacer(Modifier.height(6.dp))
-          Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-          ) {
-            IconButton(
-              onClick = { navigateBackward() },
-              enabled =
-                state.currentSpineIndex > 0 ||
-                  (state.settings.navigationMode == ReaderNavigationMode.PAGED &&
-                    state.currentPageIndex > 0),
-              modifier = Modifier.testTag("reader_prev_button"),
-            ) {
-              Icon(
-                Icons.AutoMirrored.Filled.ArrowBack,
-                contentDescription = stringResource(R.string.reader_prev),
-                tint = chromeFg,
-              )
-            }
-
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-              Text(
-                text =
-                  "${stringResource(R.string.reader_chapter_progress, state.currentSpineIndex + 1, state.spineItems.size)} · ${state.displayProgressPercent}%",
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = chromeFg,
-              )
-              val pageCounterContent: @Composable () -> Unit = {
-                val pageLabel =
-                  if (state.hasRightSpreadPage) {
-                    stringResource(
-                      R.string.reader_spread_counter,
-                      state.currentPageIndex + 1,
-                      state.currentPageIndex + 2,
-                      state.totalPagesInChapter,
-                    )
-                  } else {
-                    stringResource(
-                      R.string.reader_page_counter,
-                      state.currentPageIndex + 1,
-                      state.totalPagesInChapter,
-                    )
-                  }
-                Text(
-                  text = pageLabel,
-                  style = MaterialTheme.typography.labelSmall,
-                  color = chromeFg.copy(alpha = 0.72f),
-                )
-              }
-              if (eInkMode) {
-                if (state.settings.navigationMode == ReaderNavigationMode.PAGED) {
-                  pageCounterContent()
-                }
-              } else {
-                AnimatedVisibility(
-                  visible = state.settings.navigationMode == ReaderNavigationMode.PAGED
-                ) {
-                  pageCounterContent()
-                }
-              }
-            }
-
-            IconButton(
-              onClick = { navigateForward() },
-              enabled =
-                state.currentSpineIndex < state.spineItems.lastIndex ||
-                  (state.settings.navigationMode == ReaderNavigationMode.PAGED &&
-                    state.currentPageIndex + pageStep < state.totalPagesInChapter),
-              modifier = Modifier.testTag("reader_next_button"),
-            ) {
-              Icon(
-                Icons.AutoMirrored.Filled.ArrowForward,
-                contentDescription = stringResource(R.string.reader_next),
-                tint = chromeFg,
-              )
-            }
-          }
         }
       }
+    }
+
+    // Bottom Scrubber Bar (TOC icon, Slider, global page count)
+    val showBottomBar =
+      showChrome && !showAaPopover && state.error == ReaderError.None && state.spineItems.isNotEmpty()
+    val bottomBarComposable: @Composable () -> Unit = {
+      ReaderBottomScrubberBar(
+        state = state,
+        chromeBg = chromeBg,
+        chromeFg = chromeFg,
+        onOpenToc = {
+          navigationSheetTab = 0
+          showNavigationSheet = true
+        },
+        onScrubPage = { targetPage ->
+          webViewRef?.evaluateJavascript("window.biblitecaGoToPage($targetPage)", null)
+        },
+        onScrubSpine = { targetSpine ->
+          viewModel.navigateToSpine(targetSpine)
+        },
+      )
     }
 
     if (eInkMode) {
       if (showBottomBar) {
         Box(modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
-          bottomBarContent()
+          bottomBarComposable()
         }
       }
     } else {
@@ -738,7 +774,7 @@ fun EpubReaderScreen(
         exit = fadeOut() + slideOutVertically { it },
         modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth(),
       ) {
-        bottomBarContent()
+        bottomBarComposable()
       }
     }
 
@@ -747,7 +783,7 @@ fun EpubReaderScreen(
       modifier =
         Modifier.align(Alignment.BottomCenter)
           .navigationBarsPadding()
-          .padding(bottom = if (showBottomBar) 88.dp else 12.dp),
+          .padding(bottom = if (showBottomBar) 72.dp else 12.dp),
     )
 
     BlockingLoadingOverlay(
@@ -761,155 +797,250 @@ fun EpubReaderScreen(
     )
   }
 
+  // 3-Tab Navigation Bottom Sheet (Índice | Marcadores | Notas y resaltados)
   if (showNavigationSheet) {
-    ModalBottomSheet(onDismissRequest = { showNavigationSheet = false }) {
-      Column(modifier = Modifier.fillMaxWidth().padding(bottom = 24.dp)) {
-        PrimaryTabRow(selectedTabIndex = navigationSheetTab) {
-          Tab(
-            selected = navigationSheetTab == 0,
-            onClick = { navigationSheetTab = 0 },
-            text = { Text(stringResource(R.string.reader_toc)) },
-            modifier = Modifier.testTag("reader_sheet_tab_toc"),
-          )
-          Tab(
-            selected = navigationSheetTab == 1,
-            onClick = { navigationSheetTab = 1 },
-            text = {
-              val countSuffix = if (state.bookmarks.isNotEmpty()) " (${state.bookmarks.size})" else ""
-              Text("${stringResource(R.string.reader_bookmarks)}$countSuffix")
-            },
-            modifier = Modifier.testTag("reader_sheet_tab_bookmarks"),
-          )
-        }
-
-        if (navigationSheetTab == 0) {
-          LazyColumn(modifier = Modifier.fillMaxWidth()) {
-            if (state.tocEntries.isNotEmpty()) {
-              items(state.tocEntries, key = { "${it.order}_${it.href}_${it.anchor}" }) { entry ->
-                val isCurrent = entry.spineIndex == state.currentSpineIndex
-                val isDone =
-                  state.bookChapters.any { it.epubSpineIndex == entry.spineIndex && it.isDone }
-                Row(
-                  modifier =
-                    Modifier.fillMaxWidth()
-                      .clickable {
-                        showNavigationSheet = false
-                        viewModel.navigateToSpine(entry.spineIndex, entry.anchor)
-                      }
-                      .padding(horizontal = 20.dp, vertical = 14.dp),
-                  verticalAlignment = Alignment.CenterVertically,
-                  horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                  Text(
-                    text = entry.title,
-                    style = MaterialTheme.typography.bodyLarge,
-                    fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal,
-                    color =
-                      if (isCurrent) MaterialTheme.colorScheme.primary
-                      else MaterialTheme.colorScheme.onSurface,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                  )
-                  if (isDone) {
-                    Icon(
-                      Icons.Filled.CheckCircle,
-                      contentDescription = stringResource(R.string.reader_chapter_completed),
-                      tint = MaterialTheme.colorScheme.tertiary,
-                      modifier = Modifier.size(18.dp),
-                    )
-                  }
-                }
-              }
-            } else {
-              items(state.spineItems, key = { it.spineIndex }) { spine ->
-                val isCurrent = spine.spineIndex == state.currentSpineIndex
-                Row(
-                  modifier =
-                    Modifier.fillMaxWidth()
-                      .clickable {
-                        showNavigationSheet = false
-                        viewModel.navigateToSpine(spine.spineIndex)
-                      }
-                      .padding(horizontal = 20.dp, vertical = 14.dp),
-                  verticalAlignment = Alignment.CenterVertically,
-                ) {
-                  Text(
-                    text = spine.title,
-                    style = MaterialTheme.typography.bodyLarge,
-                    fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal,
-                    color =
-                      if (isCurrent) MaterialTheme.colorScheme.primary
-                      else MaterialTheme.colorScheme.onSurface,
-                  )
-                }
-              }
-            }
-          }
-        } else {
-          if (state.bookmarks.isEmpty()) {
-            Box(
-              modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 32.dp),
-              contentAlignment = Alignment.Center,
-            ) {
-              Text(
-                text = stringResource(R.string.reader_bookmarks_empty),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-              )
-            }
+    ReaderNavigationSheet(
+      state = state,
+      selectedTab = navigationSheetTab,
+      onSelectTab = { navigationSheetTab = it },
+      onDismiss = { showNavigationSheet = false },
+      onSelectToc = { spineIdx, anchor ->
+        showNavigationSheet = false
+        chromeVisible = false
+        viewModel.navigateToSpine(spineIdx, anchor)
+      },
+      onSelectBookmark = { bookmark ->
+        showNavigationSheet = false
+        chromeVisible = false
+        viewModel.jumpToBookmark(bookmark) { pageIdx, scrollY ->
+          if (state.settings.navigationMode == ReaderNavigationMode.PAGED) {
+            webViewRef?.evaluateJavascript("window.biblitecaGoToPage($pageIdx)", null)
           } else {
-            LazyColumn(modifier = Modifier.fillMaxWidth()) {
-              items(state.bookmarks, key = { it.id }) { bookmark ->
-                BookmarkListRow(
-                  bookmark = bookmark,
-                  isPagedMode = state.settings.navigationMode == ReaderNavigationMode.PAGED,
-                  onClick = {
-                    showNavigationSheet = false
-                    viewModel.jumpToBookmark(bookmark) { pageIdx, scrollY ->
-                      if (state.settings.navigationMode == ReaderNavigationMode.PAGED) {
-                        webViewRef?.evaluateJavascript("window.biblitecaGoToPage($pageIdx)", null)
-                      } else {
-                        webViewRef?.evaluateJavascript("window.biblitecaScrollToY($scrollY)", null)
-                      }
-                    }
-                  },
-                  onDelete = { viewModel.deleteBookmark(bookmark.id) },
-                )
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
-              }
-            }
+            webViewRef?.evaluateJavascript("window.biblitecaScrollToY($scrollY)", null)
           }
         }
-      }
-    }
+      },
+      onDeleteBookmark = { viewModel.deleteBookmark(it) },
+      onSelectHighlight = { hl ->
+        showNavigationSheet = false
+        chromeVisible = false
+        viewModel.jumpToQuoteInSpine(hl.spineIndex, hl.quote) { q ->
+          findAndJumpInWebView(q)
+        }
+      },
+      onShareHighlight = { hl ->
+        shareHighlightWithNote(
+          context = context,
+          quote = hl.quote,
+          note = hl.note,
+          bookTitle = state.book?.title.orEmpty(),
+          author = state.book?.author.orEmpty(),
+          chapterTitle = hl.chapterTitle,
+          noteLabel = shareNoteLabel,
+          chooserTitle = shareChooserTitle,
+        )
+      },
+      onEditHighlight = { hl ->
+        showNavigationSheet = false
+        noteEditorRequest =
+          NoteEditorRequest(
+            existingId = hl.id,
+            quote = hl.quote,
+            initialNote = hl.note,
+            initialColor = hl.color,
+            chapterTitle = hl.chapterTitle,
+          )
+      },
+      onDeleteHighlight = { id ->
+        viewModel.deleteHighlight(id)
+        removeHighlightFromWebView(id)
+        scope.launch { snackbarHostState.showSnackbar(highlightDeletedMsg) }
+      },
+    )
   }
 
-  if (showSettingsSheet) {
-    ReaderSettingsSheet(
-      current = state.settings,
-      onDismiss = { showSettingsSheet = false },
-      onPreviewChange = { viewModel.updateSettingsPreview(it) },
-      onSaveBook = { s ->
-        viewModel.saveSettingsForBook(s) {
-          showSettingsSheet = false
-          scope.launch { snackbarHostState.showSnackbar(settingsSavedMsg) }
+  // Full-Book Search Sheet
+  if (showSearchSheet) {
+    ReaderBookSearchSheet(
+      initialQuery = initialSearchQuery,
+      results = state.searchResults,
+      isSearching = state.isSearchingBook,
+      onSearch = { viewModel.searchInBook(it) },
+      onSelectResult = { hit ->
+        showSearchSheet = false
+        chromeVisible = false
+        viewModel.jumpToQuoteInSpine(hit.spineIndex, hit.query) { q ->
+          findAndJumpInWebView(q)
         }
       },
-      onSaveGlobal = { s ->
-        viewModel.saveSettingsGlobally(s) {
-          showSettingsSheet = false
-          scope.launch { snackbarHostState.showSnackbar(settingsSavedMsg) }
+      onDismiss = {
+        showSearchSheet = false
+        viewModel.clearSearchResults()
+      },
+    )
+  }
+
+  // Note / Highlight Editor Dialog
+  val noteReq = noteEditorRequest
+  if (noteReq != null) {
+    ReaderNoteEditorDialog(
+      quote = noteReq.quote,
+      initialNote = noteReq.initialNote,
+      initialColor = noteReq.initialColor,
+      canDelete = noteReq.existingId != null,
+      onDismiss = { noteEditorRequest = null },
+      onSave = { noteText, color ->
+        val saved =
+          viewModel.saveHighlight(
+            quote = noteReq.quote,
+            color = color,
+            note = noteText,
+            existingId = noteReq.existingId,
+          )
+        applyHighlightToWebView(saved)
+        noteEditorRequest = null
+        scope.launch { snackbarHostState.showSnackbar(noteSavedMsg) }
+      },
+      onShare = { currentNote ->
+        shareHighlightWithNote(
+          context = context,
+          quote = noteReq.quote,
+          note = currentNote,
+          bookTitle = state.book?.title.orEmpty(),
+          author = state.book?.author.orEmpty(),
+          chapterTitle = noteReq.chapterTitle.ifBlank { state.currentChapterTitle },
+          noteLabel = shareNoteLabel,
+          chooserTitle = shareChooserTitle,
+        )
+      },
+      onDelete = {
+        noteReq.existingId?.let { id ->
+          viewModel.deleteHighlight(id)
+          removeHighlightFromWebView(id)
+        }
+        noteEditorRequest = null
+        scope.launch { snackbarHostState.showSnackbar(highlightDeletedMsg) }
+      },
+    )
+  }
+
+  // Define / Translate Bottom Sheet
+  val lookup = lookupSheet
+  if (lookup != null) {
+    ReaderLookupSheet(
+      title = lookup.title,
+      result = lookup.result,
+      showExternalTranslateButton = lookup.isTranslate,
+      onOpenExternalTranslate = {
+        val processIntent =
+          Intent(Intent.ACTION_PROCESS_TEXT).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_PROCESS_TEXT, lookup.query)
+            putExtra(Intent.EXTRA_PROCESS_TEXT_READONLY, true)
+          }
+        val launched =
+          runCatching {
+            context.startActivity(Intent.createChooser(processIntent, lookup.title))
+          }.isSuccess
+        if (!launched) {
+          val shareIntent =
+            Intent(Intent.ACTION_SEND).apply {
+              type = "text/plain"
+              putExtra(Intent.EXTRA_TEXT, lookup.query)
+            }
+          runCatching { context.startActivity(Intent.createChooser(shareIntent, lookup.title)) }
         }
       },
+      onDismiss = { lookupSheet = null },
     )
   }
 }
 
-/**
- * Animated red cloth-style bookmark ribbon with a crisp V swallowtail tip that unfurls smoothly
- * from the top edge with a spring bounce and retracts when dismissed.
- */
+@Composable
+private fun androidx.compose.foundation.layout.BoxScope.BookmarkOverlayZones(
+  state: EpubReaderUiState,
+  pageAreaHeight: Dp,
+  onToggleSide: (BookmarkSide) -> Unit,
+) {
+  if (state.isTwoPageSpreadActive) {
+    val leftDesc = stringResource(R.string.cd_bookmark_corner_left)
+    val rightDesc = stringResource(R.string.cd_bookmark_corner_right)
+
+    AnimatedBookmarkRibbon(
+      visible = state.isLeftBookmarkActive,
+      ribbonWidth = 20.dp,
+      ribbonHeight = (pageAreaHeight * 0.96f).coerceAtLeast(120.dp),
+      modifier =
+        Modifier.align(Alignment.TopCenter)
+          .offset(x = (-12).dp)
+          .testTag("reader_ribbon_left"),
+    )
+
+    AnimatedBookmarkRibbon(
+      visible = state.isRightBookmarkActive,
+      ribbonWidth = 20.dp,
+      ribbonHeight = (pageAreaHeight * 0.96f).coerceAtLeast(120.dp),
+      modifier =
+        Modifier.align(Alignment.TopCenter)
+          .offset(x = 12.dp)
+          .testTag("reader_ribbon_right"),
+    )
+
+    Box(
+      modifier =
+        Modifier.align(Alignment.TopStart)
+          .size(64.dp)
+          .semantics { contentDescription = leftDesc }
+          .clickable(
+            interactionSource = remember { MutableInteractionSource() },
+            indication = null,
+            role = Role.Button,
+          ) { onToggleSide(BookmarkSide.LEFT) }
+          .testTag("reader_bookmark_corner_left"),
+    )
+
+    if (state.hasRightSpreadPage) {
+      Box(
+        modifier =
+          Modifier.align(Alignment.TopEnd)
+            .size(64.dp)
+            .semantics { contentDescription = rightDesc }
+            .clickable(
+              interactionSource = remember { MutableInteractionSource() },
+              indication = null,
+              role = Role.Button,
+            ) { onToggleSide(BookmarkSide.RIGHT) }
+            .testTag("reader_bookmark_corner_right"),
+      )
+    }
+  } else {
+    val singleDesc = stringResource(R.string.cd_bookmark_corner)
+
+    AnimatedBookmarkRibbon(
+      visible = state.isSingleBookmarkActive,
+      ribbonWidth = 22.dp,
+      ribbonHeight = 46.dp,
+      modifier =
+        Modifier.align(Alignment.TopEnd)
+          .padding(end = 18.dp)
+          .testTag("reader_ribbon_single"),
+    )
+
+    Box(
+      modifier =
+        Modifier.align(Alignment.TopEnd)
+          .size(60.dp)
+          .semantics { contentDescription = singleDesc }
+          .clickable(
+            interactionSource = remember { MutableInteractionSource() },
+            indication = null,
+            role = Role.Button,
+          ) { onToggleSide(BookmarkSide.SINGLE) }
+          .testTag("reader_bookmark_corner_single"),
+    )
+  }
+}
+
 @Composable
 private fun AnimatedBookmarkRibbon(
   visible: Boolean,
@@ -925,11 +1056,7 @@ private fun AnimatedBookmarkRibbon(
       val animated by
         animateFloatAsState(
           targetValue = if (visible) 1f else 0f,
-          animationSpec =
-            spring(
-              dampingRatio = 0.62f,
-              stiffness = Spring.StiffnessMediumLow,
-            ),
+          animationSpec = spring(dampingRatio = 0.62f, stiffness = Spring.StiffnessMediumLow),
           label = "bookmark_ribbon_progress",
         )
       animated
@@ -937,15 +1064,12 @@ private fun AnimatedBookmarkRibbon(
 
   if (progress <= 0.01f) return
 
-  Canvas(
-    modifier = modifier.width(ribbonWidth).height(ribbonHeight),
-  ) {
+  Canvas(modifier = modifier.width(ribbonWidth).height(ribbonHeight)) {
     val w = size.width
     val h = (size.height * progress).coerceAtLeast(1f)
     val notch = (w * 0.46f).coerceAtMost(h * 0.38f)
 
     if (!eInkMode) {
-      // Soft cast shadow behind ribbon
       val shadowPath =
         Path().apply {
           moveTo(2.dp.toPx(), 0f)
@@ -958,7 +1082,6 @@ private fun AnimatedBookmarkRibbon(
       drawPath(path = shadowPath, color = Color.Black.copy(alpha = 0.22f * progress.coerceIn(0f, 1f)))
     }
 
-    // Main red ribbon silhouette
     val ribbonPath =
       Path().apply {
         moveTo(0f, 0f)
@@ -976,7 +1099,6 @@ private fun AnimatedBookmarkRibbon(
         ),
     )
 
-    // Subtle fabric edge highlights
     val stitchInset = w * 0.14f
     val edgeBottom = (h - notch * 0.55f).coerceAtLeast(0f)
     drawLine(
@@ -994,67 +1116,70 @@ private fun AnimatedBookmarkRibbon(
   }
 }
 
-@Composable
-private fun BookmarkListRow(
-  bookmark: ReaderBookmark,
-  isPagedMode: Boolean,
-  onClick: () -> Unit,
-  onDelete: () -> Unit,
-) {
-  Row(
-    modifier =
-      Modifier.fillMaxWidth()
-        .clickable(onClick = onClick)
-        .padding(start = 20.dp, end = 8.dp, top = 12.dp, bottom = 12.dp)
-        .testTag("bookmark_item_${bookmark.id}"),
-    verticalAlignment = Alignment.CenterVertically,
-    horizontalArrangement = Arrangement.spacedBy(12.dp),
-  ) {
-    Icon(
-      imageVector = Icons.Filled.Bookmark,
-      contentDescription = null,
-      tint = BookmarkRibbonRed,
-      modifier = Modifier.size(22.dp),
-    )
-    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-      Text(
-        text =
-          bookmark.chapterTitle.ifBlank {
-            stringResource(R.string.reader_chapter_progress, bookmark.spineIndex + 1, bookmark.spineIndex + 1)
-          },
-        style = MaterialTheme.typography.bodyLarge,
-        fontWeight = FontWeight.Medium,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-      )
-      val locationText =
-        if (isPagedMode || bookmark.pageIndex > 0) {
-          val pagePart = stringResource(R.string.reader_bookmark_page_label, bookmark.pageIndex + 1)
-          val sidePart =
-            when (bookmark.side) {
-              BookmarkSide.LEFT -> " · ${stringResource(R.string.reader_bookmark_side_left)}"
-              BookmarkSide.RIGHT -> " · ${stringResource(R.string.reader_bookmark_side_right)}"
-              BookmarkSide.SINGLE -> ""
-            }
-          "$pagePart$sidePart"
-        } else {
-          stringResource(R.string.reader_bookmark_scroll_label)
-        }
-      Text(
-        text = locationText,
-        style = MaterialTheme.typography.labelMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-      )
+/**
+ * Custom WebView subclass that keeps Android's ActionMode alive (so Chromium's native blue
+ * text-selection handles remain fully visible and draggable across multiple words/lines) while
+ * clearing the duplicate system Copy/Share menu items so our Play Books–style popup renders cleanly.
+ */
+private class ReaderWebView(context: Context) : WebView(context) {
+  override fun startActionMode(callback: ActionMode.Callback?): ActionMode? {
+    if (callback == null) return null
+    return super.startActionMode(EmptyMenuCallback(callback))
+  }
+
+  override fun startActionMode(callback: ActionMode.Callback?, type: Int): ActionMode? {
+    if (callback == null) return null
+    val wrapped: ActionMode.Callback =
+      if (callback is ActionMode.Callback2) EmptyMenuCallback2(callback)
+      else EmptyMenuCallback(callback)
+    return super.startActionMode(wrapped, type)
+  }
+
+  private open class EmptyMenuCallback(
+    private val delegate: ActionMode.Callback,
+  ) : ActionMode.Callback {
+    override fun onCreateActionMode(mode: ActionMode?, menu: Menu?): Boolean {
+      delegate.onCreateActionMode(mode, menu)
+      menu?.clear()
+      return true
     }
-    IconButton(
-      onClick = onDelete,
-      modifier = Modifier.testTag("bookmark_delete_${bookmark.id}"),
-    ) {
-      Icon(
-        imageVector = Icons.Outlined.Delete,
-        contentDescription = stringResource(R.string.action_delete),
-        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-      )
+
+    override fun onPrepareActionMode(mode: ActionMode?, menu: Menu?): Boolean {
+      delegate.onPrepareActionMode(mode, menu)
+      menu?.clear()
+      return true
+    }
+
+    override fun onActionItemClicked(mode: ActionMode?, item: MenuItem?): Boolean = false
+
+    override fun onDestroyActionMode(mode: ActionMode?) {
+      delegate.onDestroyActionMode(mode)
+    }
+  }
+
+  private class EmptyMenuCallback2(
+    private val delegate2: ActionMode.Callback2,
+  ) : ActionMode.Callback2() {
+    override fun onCreateActionMode(mode: ActionMode?, menu: Menu?): Boolean {
+      delegate2.onCreateActionMode(mode, menu)
+      menu?.clear()
+      return true
+    }
+
+    override fun onPrepareActionMode(mode: ActionMode?, menu: Menu?): Boolean {
+      delegate2.onPrepareActionMode(mode, menu)
+      menu?.clear()
+      return true
+    }
+
+    override fun onActionItemClicked(mode: ActionMode?, item: MenuItem?): Boolean = false
+
+    override fun onDestroyActionMode(mode: ActionMode?) {
+      delegate2.onDestroyActionMode(mode)
+    }
+
+    override fun onGetContentRect(mode: ActionMode?, view: View?, outRect: Rect?) {
+      delegate2.onGetContentRect(mode, view, outRect)
     }
   }
 }
@@ -1075,6 +1200,10 @@ private fun EpubWebView(
   onChapterBoundarySwipe: (Int) -> Unit,
   onTapZone: (String) -> Unit,
   onEInkRefresh: () -> Unit,
+  onTextSelected: (String, Float, Float, Float) -> Unit,
+  onSelectionCleared: () -> Unit,
+  onHighlightTapped: (String) -> Unit,
+  onPagePreviewsReady: (String) -> Unit,
   modifier: Modifier = Modifier,
 ) {
   val latestInterceptResource by rememberUpdatedState(onInterceptResource)
@@ -1084,12 +1213,16 @@ private fun EpubWebView(
   val latestChapterBoundarySwipe by rememberUpdatedState(onChapterBoundarySwipe)
   val latestTapZone by rememberUpdatedState(onTapZone)
   val latestEInkRefresh by rememberUpdatedState(onEInkRefresh)
+  val latestTextSelected by rememberUpdatedState(onTextSelected)
+  val latestSelectionCleared by rememberUpdatedState(onSelectionCleared)
+  val latestHighlightTapped by rememberUpdatedState(onHighlightTapped)
+  val latestPagePreviewsReady by rememberUpdatedState(onPagePreviewsReady)
 
   AndroidView(
     modifier = modifier.testTag("epub_webview"),
     factory = { ctx ->
       val appCtx = ctx.applicationContext
-      WebView(ctx).apply {
+      ReaderWebView(ctx).apply {
         settings.javaScriptEnabled = true
         settings.domStorageEnabled = false
         settings.allowFileAccess = false
@@ -1097,6 +1230,8 @@ private fun EpubWebView(
         settings.builtInZoomControls = false
         settings.displayZoomControls = false
         settings.defaultTextEncodingName = "UTF-8"
+        // Disable WebView Font Boosting so vertical line slices never clip top/bottom lines
+        settings.textZoom = 100
 
         addJavascriptInterface(
           object {
@@ -1123,6 +1258,26 @@ private fun EpubWebView(
             @JavascriptInterface
             fun onEInkRefresh() {
               post { latestEInkRefresh() }
+            }
+
+            @JavascriptInterface
+            fun onTextSelected(text: String, topFraction: Float, bottomFraction: Float, centerXFraction: Float) {
+              post { latestTextSelected(text, topFraction, bottomFraction, centerXFraction) }
+            }
+
+            @JavascriptInterface
+            fun onSelectionCleared() {
+              post { latestSelectionCleared() }
+            }
+
+            @JavascriptInterface
+            fun onHighlightTapped(highlightId: String) {
+              post { latestHighlightTapped(highlightId) }
+            }
+
+            @JavascriptInterface
+            fun onPagePreviewsReady(jsonArray: String) {
+              post { latestPagePreviewsReady(jsonArray) }
             }
           },
           "BiblitecaBridge",
@@ -1247,179 +1402,4 @@ internal fun resolveEpubWebResource(
     emptyMap(),
     ByteArrayInputStream(bytes),
   )
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun ReaderSettingsSheet(
-  current: ReaderSettings,
-  onDismiss: () -> Unit,
-  onPreviewChange: (ReaderSettings) -> Unit,
-  onSaveBook: (ReaderSettings) -> Unit,
-  onSaveGlobal: (ReaderSettings) -> Unit,
-) {
-  var draft by remember(current) { mutableStateOf(current) }
-
-  ModalBottomSheet(onDismissRequest = onDismiss) {
-    Column(
-      modifier =
-        Modifier.fillMaxWidth()
-          .verticalScroll(rememberScrollState())
-          .padding(horizontal = 20.dp, vertical = 12.dp),
-      verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-      Text(stringResource(R.string.reader_settings), style = MaterialTheme.typography.headlineSmall)
-
-      Text(stringResource(R.string.reader_font_family), style = MaterialTheme.typography.labelLarge)
-      ReaderFontFamilySelector(
-        selected = draft.fontFamily,
-        onSelect = { family ->
-          draft = draft.copy(fontFamily = family)
-          onPreviewChange(draft)
-        },
-        tagPrefix = "reader",
-      )
-
-      Text(
-        text = "${stringResource(R.string.reader_font_size)}: ${draft.fontSizeSp.roundToInt()} sp",
-        style = MaterialTheme.typography.labelLarge,
-      )
-      Slider(
-        value = draft.fontSizeSp,
-        onValueChange = {
-          draft = draft.copy(fontSizeSp = it)
-          onPreviewChange(draft)
-        },
-        valueRange = 12f..32f,
-      )
-
-      Text(
-        text = "${stringResource(R.string.reader_line_height)}: ${"%.2f".format(draft.lineHeight)}",
-        style = MaterialTheme.typography.labelLarge,
-      )
-      Slider(
-        value = draft.lineHeight,
-        onValueChange = {
-          draft = draft.copy(lineHeight = it)
-          onPreviewChange(draft)
-        },
-        valueRange = 1.2f..2.4f,
-      )
-
-      Text(
-        text = "${stringResource(R.string.reader_margins)}: ${draft.horizontalMarginDp} dp",
-        style = MaterialTheme.typography.labelLarge,
-      )
-      Slider(
-        value = draft.horizontalMarginDp.toFloat(),
-        onValueChange = {
-          draft = draft.copy(horizontalMarginDp = it.roundToInt())
-          onPreviewChange(draft)
-        },
-        valueRange = 8f..48f,
-      )
-
-      Text(stringResource(R.string.reader_theme), style = MaterialTheme.typography.labelLarge)
-      Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        ReaderTheme.entries.forEach { t ->
-          FilterChip(
-            selected = draft.theme == t,
-            onClick = {
-              draft = draft.copy(theme = t)
-              onPreviewChange(draft)
-            },
-            label = {
-              Text(
-                when (t) {
-                  ReaderTheme.LIGHT -> stringResource(R.string.reader_theme_light)
-                  ReaderTheme.SEPIA -> stringResource(R.string.reader_theme_sepia)
-                  ReaderTheme.DARK -> stringResource(R.string.reader_theme_dark)
-                }
-              )
-            },
-            shape = RoundedCornerShape(50),
-          )
-        }
-      }
-
-      Text(stringResource(R.string.reader_mode), style = MaterialTheme.typography.labelLarge)
-      Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        ReaderNavigationMode.entries.forEach { m ->
-          FilterChip(
-            selected = draft.navigationMode == m,
-            onClick = {
-              draft = draft.copy(navigationMode = m)
-              onPreviewChange(draft)
-            },
-            label = {
-              Text(
-                when (m) {
-                  ReaderNavigationMode.SCROLL -> stringResource(R.string.reader_mode_scroll)
-                  ReaderNavigationMode.PAGED -> stringResource(R.string.reader_mode_paged)
-                }
-              )
-            },
-            shape = RoundedCornerShape(50),
-          )
-        }
-      }
-
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-      ) {
-        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-          Text(
-            text = stringResource(R.string.reader_two_page_landscape),
-            style = MaterialTheme.typography.bodyMedium,
-          )
-          Text(
-            text = stringResource(R.string.reader_two_page_landscape_desc),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-          )
-        }
-        Switch(
-          checked = draft.twoPageLandscape,
-          onCheckedChange = {
-            draft = draft.copy(twoPageLandscape = it)
-            onPreviewChange(draft)
-          },
-          modifier = Modifier.testTag("reader_two_page_switch"),
-        )
-      }
-
-      Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-      ) {
-        Text(stringResource(R.string.reader_keep_screen_on), style = MaterialTheme.typography.bodyMedium)
-        Switch(
-          checked = draft.keepScreenOn,
-          onCheckedChange = {
-            draft = draft.copy(keepScreenOn = it)
-            onPreviewChange(draft)
-          },
-        )
-      }
-
-      Button(
-        onClick = { onSaveBook(draft) },
-        shape = RoundedCornerShape(50),
-        modifier = Modifier.fillMaxWidth().testTag("reader_save_book_settings"),
-      ) {
-        Text(stringResource(R.string.reader_scope_book))
-      }
-      OutlinedButton(
-        onClick = { onSaveGlobal(draft) },
-        shape = RoundedCornerShape(50),
-        modifier = Modifier.fillMaxWidth().testTag("reader_save_global_settings"),
-      ) {
-        Text(stringResource(R.string.reader_scope_global))
-      }
-      Spacer(Modifier.height(16.dp))
-    }
-  }
 }

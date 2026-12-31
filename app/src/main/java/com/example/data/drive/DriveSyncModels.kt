@@ -44,6 +44,7 @@ data class SyncedBook(
   val lastReadPosition: String? = null,
   val chapters: List<SyncedChapter> = emptyList(),
   val bookmarks: List<SyncedBookmark> = emptyList(),
+  val highlights: List<SyncedHighlight> = emptyList(),
 )
 
 @JsonClass(generateAdapter = true)
@@ -68,6 +69,17 @@ data class SyncedBookmark(
 )
 
 @JsonClass(generateAdapter = true)
+data class SyncedHighlight(
+  val id: String,
+  val spineIndex: Int,
+  val chapterTitle: String = "",
+  val quote: String,
+  val note: String = "",
+  val color: String = "yellow",
+  val createdAtMillis: Long = 0L,
+)
+
+@JsonClass(generateAdapter = true)
 data class SyncedReaderSettings(
   val fontSizeSp: Float = 18f,
   val lineHeight: Float = 1.65f,
@@ -75,6 +87,8 @@ data class SyncedReaderSettings(
   val theme: String = "light",
   val navigationMode: String = "scroll",
   val fontFamily: String = "serif",
+  val textAlign: String = "default",
+  val brightness: Float = -1f,
   val keepScreenOn: Boolean = false,
   val twoPageLandscape: Boolean = true,
 )

@@ -109,21 +109,78 @@ class ReaderFeaturesTest {
   }
 
   @Test
-  fun `EpubHtmlRenderer emits 3D flip with mirror back in portrait and two-page spread in landscape`() {
-    val sampleHtml = "<html><body><h1>Cap 1</h1><p>Texto de ejemplo.</p></body></html>"
+  fun `highlight serialization round trips quotes, notes, and colors faithfully`() {
+    val input =
+      listOf(
+        com.example.domain.model.ReaderHighlight(
+          id = "hl-1",
+          spineIndex = 2,
+          chapterTitle = "Capítulo 3",
+          quote = "El baile de Navidad",
+          note = "Escena clave",
+          color = com.example.domain.model.HighlightColor.GREEN,
+          createdAtMillis = 500L,
+        ),
+        com.example.domain.model.ReaderHighlight(
+          id = "hl-2",
+          spineIndex = 4,
+          chapterTitle = "Capítulo 5",
+          quote = "Una prueba inesperada",
+          note = "",
+          color = com.example.domain.model.HighlightColor.ORANGE,
+          createdAtMillis = 900L,
+        ),
+      )
+
+    val json = PreferencesStore.serializeHighlights(input)
+    val restored = PreferencesStore.deserializeHighlights(json)
+
+    assertEquals(input, restored)
+  }
+
+  @Test
+  fun `EpubHtmlRenderer emits interactive finger-following paper curl, anti-clipping rules, footer, and highlights`() {
+    val sampleHtml = "<html><body><h1>Cap 1</h1><p>Texto de ejemplo para el lector.</p></body></html>"
+    val hl =
+      com.example.domain.model.ReaderHighlight(
+        id = "hl-1",
+        spineIndex = 0,
+        quote = "Texto de ejemplo",
+        color = com.example.domain.model.HighlightColor.YELLOW,
+      )
 
     val portraitPaged =
       EpubHtmlRenderer.renderChapterHtml(
         rawXhtml = sampleHtml,
-        settings = ReaderSettings(navigationMode = ReaderNavigationMode.PAGED),
+        settings =
+          ReaderSettings(
+            navigationMode = ReaderNavigationMode.PAGED,
+            textAlign = com.example.domain.model.ReaderTextAlign.LEFT,
+          ),
         initialAnchor = null,
         initialScrollY = 0,
         initialPageIndex = 0,
         isTwoPageSpread = false,
+        highlights = listOf(hl),
+        bookProgressPercent = 42,
       )
     assertTrue(portraitPaged.contains("var isSpread = false;"))
     assertTrue(portraitPaged.contains("sheet-mirror-inner"))
-    assertTrue(portraitPaged.contains("rotateY(-180deg)"))
+    assertTrue(portraitPaged.contains("#curl-overlay"))
+    assertTrue(portraitPaged.contains("renderPaperFold"))
+    assertTrue(portraitPaged.contains("clipRectHalfPlane"))
+    assertTrue(portraitPaged.contains("display: flow-root !important;"))
+    assertTrue(portraitPaged.contains("'boundary'"))
+    assertTrue(portraitPaged.contains("'busy'"))
+    assertTrue(portraitPaged.contains("touchmove"))
+    assertTrue(portraitPaged.contains("viewport-fit=cover"))
+    assertTrue(portraitPaged.contains("-webkit-text-size-adjust: 100%"))
+    assertTrue(portraitPaged.contains("ResizeObserver"))
+    assertTrue(portraitPaged.contains("#page-footer"))
+    assertTrue(portraitPaged.contains("onTextSelected"))
+    assertTrue(portraitPaged.contains("onPagePreviewsReady"))
+    assertTrue(portraitPaged.contains("text-align: left !important;"))
+    assertTrue(portraitPaged.contains("Texto de ejemplo"))
 
     val landscapeSpread =
       EpubHtmlRenderer.renderChapterHtml(
@@ -262,7 +319,7 @@ class ReaderFeaturesTest {
 
     // Column-free vertical slicing avoids Android WebView CSS multi-column blank-page bugs
     assertTrue(html.contains("computePageSlices"))
-    assertTrue(html.contains("winEl.scrollTop = Math.max(0, Math.floor(s.start));"))
+    assertTrue(html.contains("contentEl.style.transform = 'translateY(-' + s.start.toFixed(2) + 'px)';"))
     assertFalse(html.contains("column-width"))
     assertFalse(html.contains("columnWidth"))
     assertFalse(html.contains("column-fill"))
@@ -307,5 +364,80 @@ class ReaderFeaturesTest {
       )
     assertTrue(cancelErr.contains("16"))
     assertTrue(cancelErr.contains("SHA-1"))
+  }
+
+  @Test
+  fun `bookPercentForChapterPage computes global book percentage and negative initialPageIndex starts at last page`() {
+    val spineItems =
+      (0 until 4).map { idx ->
+        com.example.domain.model.EpubSpineItem(
+          spineIndex = idx,
+          href = "ch$idx.xhtml",
+          mediaType = "application/xhtml+xml",
+          title = "Cap ${idx + 1}",
+        )
+      }
+    val state =
+      EpubReaderUiState(
+        spineItems = spineItems,
+        spineCharWeights = listOf(100, 100, 100, 100),
+        currentSpineIndex = 1,
+        currentPageIndex = 0,
+        totalPagesInChapter = 4,
+      )
+    // Chapter 1 (0-indexed) spans 25%..50%; page 0 of 4 -> 31%, page 3 of 4 -> 50%
+    assertEquals(31, state.bookPercentForChapterPage(0))
+    assertEquals(38, state.bookPercentForChapterPage(1))
+    assertEquals(44, state.bookPercentForChapterPage(2))
+    assertEquals(50, state.bookPercentForChapterPage(3))
+
+    val lastPageHtml =
+      EpubHtmlRenderer.renderChapterHtml(
+        rawXhtml = "<html><body><p>Fin del capítulo anterior.</p></body></html>",
+        settings = ReaderSettings(navigationMode = ReaderNavigationMode.PAGED),
+        initialAnchor = null,
+        initialScrollY = 0,
+        initialPageIndex = -1,
+        topSafeInsetDp = 42,
+        bottomSafeInsetDp = 24,
+      )
+    assertTrue(lastPageHtml.contains("var initialPageRequested = -1;"))
+    assertTrue(lastPageHtml.contains("var startAtLastPagePending = initialPageRequested < 0;"))
+    // Notch-aware top padding (42 + 10 = 52px) & bottom padding (24 + 8 + 30 = 62px)
+    assertTrue(lastPageHtml.contains("padding-top: 52px;"))
+    assertTrue(lastPageHtml.contains("padding-bottom: 62px;"))
+    assertTrue(lastPageHtml.contains("var baseTop = winEl.getBoundingClientRect().top;"))
+  }
+
+  @Test
+  fun `formatHighlightShareText formats quote, optional note, and book metadata cleanly`() {
+    val full =
+      com.example.ui.components.formatHighlightShareText(
+        quote = "  No son nuestras habilidades las que muestran cómo somos.  ",
+        note = "  Idea central del capítulo. ",
+        bookTitle = "Harry Potter y la cámara secreta",
+        author = "J. K. Rowling",
+        chapterTitle = "Cap. 18",
+        noteLabel = "Nota",
+      )
+    assertEquals(
+      "«No son nuestras habilidades las que muestran cómo somos.»\n\n" +
+        "Nota: Idea central del capítulo.\n\n" +
+        "— Harry Potter y la cámara secreta · J. K. Rowling (Cap. 18)",
+      full,
+    )
+
+    val quoteOnly =
+      com.example.ui.components.formatHighlightShareText(
+        quote = "Solo un pasaje destacado.",
+        note = "   ",
+        bookTitle = "Dune",
+        author = "",
+        chapterTitle = "",
+        noteLabel = "Nota",
+      )
+    assertEquals("«Solo un pasaje destacado.»\n\n— Dune", quoteOnly)
+    assertFalse(quoteOnly.contains("Nota:"))
+    assertFalse(quoteOnly.contains("·"))
   }
 }

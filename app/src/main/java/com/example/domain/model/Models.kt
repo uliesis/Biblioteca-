@@ -53,6 +53,46 @@ enum class ReaderFontFamily(val key: String) {
   }
 }
 
+enum class ReaderTextAlign(val key: String) {
+  DEFAULT("default"),
+  JUSTIFY("justify"),
+  LEFT("left");
+
+  companion object {
+    fun fromKey(key: String?): ReaderTextAlign =
+      entries.firstOrNull { it.key.equals(key, ignoreCase = true) } ?: DEFAULT
+  }
+}
+
+enum class HighlightColor(val key: String, val cssHex: String, val argb: Long) {
+  YELLOW("yellow", "rgba(253, 216, 53, 0.42)", 0xFFFBC02DL),
+  ORANGE("orange", "rgba(255, 112, 67, 0.36)", 0xFFFF7043L),
+  GREEN("green", "rgba(139, 195, 74, 0.38)", 0xFF8BC34AL),
+  BLUE("blue", "rgba(38, 198, 218, 0.38)", 0xFF26C6DAL);
+
+  companion object {
+    fun fromKey(key: String?): HighlightColor =
+      entries.firstOrNull { it.key.equals(key, ignoreCase = true) } ?: YELLOW
+  }
+}
+
+data class ReaderHighlight(
+  val id: String,
+  val spineIndex: Int,
+  val chapterTitle: String = "",
+  val quote: String,
+  val note: String = "",
+  val color: HighlightColor = HighlightColor.YELLOW,
+  val createdAtMillis: Long = System.currentTimeMillis(),
+)
+
+data class BookSearchResult(
+  val spineIndex: Int,
+  val chapterTitle: String,
+  val snippet: String,
+  val query: String,
+)
+
 data class ReaderSettings(
   val fontSizeSp: Float = 18f,
   val lineHeight: Float = 1.65f,
@@ -60,6 +100,8 @@ data class ReaderSettings(
   val theme: ReaderTheme = ReaderTheme.LIGHT,
   val navigationMode: ReaderNavigationMode = ReaderNavigationMode.SCROLL,
   val fontFamily: ReaderFontFamily = ReaderFontFamily.SERIF,
+  val textAlign: ReaderTextAlign = ReaderTextAlign.DEFAULT,
+  val brightness: Float = -1f,
   val keepScreenOn: Boolean = false,
   val twoPageLandscape: Boolean = true,
 )

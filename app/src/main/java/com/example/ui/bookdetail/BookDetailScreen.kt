@@ -16,6 +16,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -51,7 +53,6 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -62,6 +63,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.R
@@ -82,6 +84,12 @@ import java.time.format.FormatStyle
 import java.util.Locale
 import kotlinx.coroutines.launch
 
+private enum class BookDetailTab {
+  CHAPTERS,
+  DETAILS,
+  HIGHLIGHTS,
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun BookDetailScreen(
@@ -95,7 +103,6 @@ fun BookDetailScreen(
   val scope = rememberCoroutineScope()
   val context = LocalContext.current
 
-  var selectedTab by remember { mutableIntStateOf(0) }
   var showDeleteBookDialog by remember { mutableStateOf(false) }
   var showRemoveEpubDialog by remember { mutableStateOf(false) }
 
@@ -113,6 +120,9 @@ fun BookDetailScreen(
   val msgChDone = stringResource(R.string.msg_chapter_done)
   val msgChUndone = stringResource(R.string.msg_chapter_undone)
   val msgChFetchEmpty = stringResource(R.string.msg_chapters_fetch_empty)
+  val msgHighlightSaved = stringResource(R.string.reader_note_saved)
+  val msgHighlightDeleted = stringResource(R.string.reader_highlight_deleted)
+  val msgCopied = stringResource(R.string.reader_copied)
 
   val epubPickerLauncher =
     rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -206,98 +216,152 @@ fun BookDetailScreen(
         )
       },
     ) { innerPadding ->
+      val chaptersFirst = !state.isNewBook && state.chapters.isNotEmpty()
+      val tabs =
+        remember(chaptersFirst) {
+          if (chaptersFirst) {
+            listOf(BookDetailTab.CHAPTERS, BookDetailTab.DETAILS, BookDetailTab.HIGHLIGHTS)
+          } else {
+            listOf(BookDetailTab.DETAILS, BookDetailTab.CHAPTERS, BookDetailTab.HIGHLIGHTS)
+          }
+        }
+      val pagerState = rememberPagerState(initialPage = 0, pageCount = { tabs.size })
+      val openResumeEpub: () -> Unit = { onOpenEpub(state.form.id, null, null) }
+      val chaptersLabel = stringResource(R.string.book_tab_chapters)
+      val chaptersTabText =
+        if (state.chapters.isNotEmpty()) "$chaptersLabel (${state.chapters.size})" else chaptersLabel
+      val detailsTabText = stringResource(R.string.book_tab_details)
+      val highlightsLabel = stringResource(R.string.book_tab_highlights)
+      val highlightsTabText =
+        if (state.highlights.isNotEmpty()) "$highlightsLabel (${state.highlights.size})"
+        else highlightsLabel
+
       Column(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
-        PrimaryTabRow(selectedTabIndex = selectedTab) {
-          Tab(
-            selected = selectedTab == 0,
-            onClick = { selectedTab = 0 },
-            text = { Text(stringResource(R.string.book_tab_details)) },
-            modifier = Modifier.testTag("detail_tab_info"),
-          )
-          Tab(
-            selected = selectedTab == 1,
-            onClick = { selectedTab = 1 },
-            text = {
-              val label = stringResource(R.string.book_tab_chapters)
-              Text(if (state.chapters.isNotEmpty()) "$label (${state.chapters.size})" else label)
-            },
-            modifier = Modifier.testTag("detail_tab_chapters"),
-          )
+        PrimaryTabRow(selectedTabIndex = pagerState.currentPage) {
+          tabs.forEachIndexed { index, tab ->
+            val (label, tag) =
+              when (tab) {
+                BookDetailTab.CHAPTERS -> chaptersTabText to "detail_tab_chapters"
+                BookDetailTab.DETAILS -> detailsTabText to "detail_tab_info"
+                BookDetailTab.HIGHLIGHTS -> highlightsTabText to "detail_tab_highlights"
+              }
+            Tab(
+              selected = pagerState.currentPage == index,
+              onClick = { scope.launch { pagerState.animateScrollToPage(index) } },
+              text = {
+                Text(
+                  text = label,
+                  maxLines = 1,
+                  overflow = TextOverflow.Ellipsis,
+                )
+              },
+              modifier = Modifier.testTag(tag),
+            )
+          }
         }
 
-        if (selectedTab == 0) {
-          BookDetailsFormTab(
-            state = state,
-            onUpdateForm = viewModel::updateForm,
-            onSearchCover = {
-              viewModel.searchCoverAuto { found ->
-                scope.launch {
-                  snackbarHostState.showSnackbar(if (found) msgCoverFound else msgCoverNotFound)
-                }
-              }
-            },
-            onSave = {
-              viewModel.saveBook {
-                scope.launch { snackbarHostState.showSnackbar(msgSaved) }
-              }
-            },
-            onPickEpub = {
-              epubPickerLauncher.launch(arrayOf("application/epub+zip", "application/octet-stream"))
-            },
-            onRemoveEpub = { showRemoveEpubDialog = true },
-            onOpenEpub = {
-              val nextCh = state.progress.nextChapter
-              onOpenEpub(state.form.id, nextCh?.epubSpineIndex, nextCh?.epubAnchor)
-            },
-          )
-        } else {
-          BookChaptersTab(
-            state = state,
-            onAddChapter = { title ->
-              viewModel.addChapter(title) {
-                scope.launch { snackbarHostState.showSnackbar(msgChAdded) }
-              }
-            },
-            onRenameChapter = { ch, newTitle ->
-              viewModel.renameChapter(ch, newTitle) {
-                scope.launch { snackbarHostState.showSnackbar(msgChRenamed) }
-              }
-            },
-            onToggleDone = { ch, done ->
-              viewModel.toggleChapterDone(ch, done) {
-                scope.launch {
-                  snackbarHostState.showSnackbar(if (done) msgChDone else msgChUndone)
-                }
-              }
-            },
-            onDeleteChapter = { chapterId ->
-              viewModel.deleteChapter(chapterId) {
-                scope.launch { snackbarHostState.showSnackbar(msgChDeleted) }
-              }
-            },
-            onPasteChapters = { raw ->
-              viewModel.pasteChapters(raw) { count ->
-                scope.launch {
-                  snackbarHostState.showSnackbar(
-                    context.getString(R.string.msg_chapters_pasted, count)
-                  )
-                }
-              }
-            },
-            onAutoFetchChapters = {
-              viewModel.autoFetchChapters { count ->
-                scope.launch {
-                  val msg =
-                    if (count > 0) context.getString(R.string.msg_chapters_fetched, count)
-                    else msgChFetchEmpty
-                  snackbarHostState.showSnackbar(msg)
-                }
-              }
-            },
-            onOpenChapterInReader = { chapter ->
-              onOpenEpub(state.form.id, chapter.epubSpineIndex, chapter.epubAnchor)
-            },
-          )
+        HorizontalPager(
+          state = pagerState,
+          modifier = Modifier.fillMaxWidth().weight(1f).testTag("detail_tab_pager"),
+        ) { pageIndex ->
+          when (tabs[pageIndex]) {
+            BookDetailTab.DETAILS -> {
+              BookDetailsFormTab(
+                state = state,
+                showResumeEpubButton = !chaptersFirst,
+                onUpdateForm = viewModel::updateForm,
+                onSearchCover = {
+                  viewModel.searchCoverAuto { found ->
+                    scope.launch {
+                      snackbarHostState.showSnackbar(if (found) msgCoverFound else msgCoverNotFound)
+                    }
+                  }
+                },
+                onSave = {
+                  viewModel.saveBook {
+                    scope.launch { snackbarHostState.showSnackbar(msgSaved) }
+                  }
+                },
+                onPickEpub = {
+                  epubPickerLauncher.launch(arrayOf("application/epub+zip", "application/octet-stream"))
+                },
+                onRemoveEpub = { showRemoveEpubDialog = true },
+                onOpenEpub = openResumeEpub,
+              )
+            }
+            BookDetailTab.CHAPTERS -> {
+              BookChaptersTab(
+                state = state,
+                showResumeEpubButton = chaptersFirst,
+                onResumeEpub = openResumeEpub,
+                onAddChapter = { title ->
+                  viewModel.addChapter(title) {
+                    scope.launch { snackbarHostState.showSnackbar(msgChAdded) }
+                  }
+                },
+                onRenameChapter = { ch, newTitle ->
+                  viewModel.renameChapter(ch, newTitle) {
+                    scope.launch { snackbarHostState.showSnackbar(msgChRenamed) }
+                  }
+                },
+                onToggleDone = { ch, done ->
+                  viewModel.toggleChapterDone(ch, done) {
+                    scope.launch {
+                      snackbarHostState.showSnackbar(if (done) msgChDone else msgChUndone)
+                    }
+                  }
+                },
+                onDeleteChapter = { chapterId ->
+                  viewModel.deleteChapter(chapterId) {
+                    scope.launch { snackbarHostState.showSnackbar(msgChDeleted) }
+                  }
+                },
+                onPasteChapters = { raw ->
+                  viewModel.pasteChapters(raw) { count ->
+                    scope.launch {
+                      snackbarHostState.showSnackbar(
+                        context.getString(R.string.msg_chapters_pasted, count)
+                      )
+                    }
+                  }
+                },
+                onAutoFetchChapters = {
+                  viewModel.autoFetchChapters { count ->
+                    scope.launch {
+                      val msg =
+                        if (count > 0) context.getString(R.string.msg_chapters_fetched, count)
+                        else msgChFetchEmpty
+                      snackbarHostState.showSnackbar(msg)
+                    }
+                  }
+                },
+                onOpenChapterInReader = { chapter ->
+                  onOpenEpub(state.form.id, chapter.epubSpineIndex, chapter.epubAnchor)
+                },
+              )
+            }
+            BookDetailTab.HIGHLIGHTS -> {
+              BookHighlightsTab(
+                state = state,
+                onUpdateHighlight = { hl, newNote, newColor ->
+                  viewModel.updateHighlight(hl, newNote, newColor) {
+                    scope.launch { snackbarHostState.showSnackbar(msgHighlightSaved) }
+                  }
+                },
+                onDeleteHighlight = { hlId ->
+                  viewModel.deleteHighlight(hlId) {
+                    scope.launch { snackbarHostState.showSnackbar(msgHighlightDeleted) }
+                  }
+                },
+                onCopyQuote = {
+                  scope.launch { snackbarHostState.showSnackbar(msgCopied) }
+                },
+                onOpenInReader = { spineIndex ->
+                  onOpenEpub(state.form.id, spineIndex, null)
+                },
+              )
+            }
+          }
         }
       }
     }
@@ -344,6 +408,7 @@ fun BookDetailScreen(
 @Composable
 private fun BookDetailsFormTab(
   state: BookDetailUiState,
+  showResumeEpubButton: Boolean,
   onUpdateForm: ((BookFormState) -> BookFormState) -> Unit,
   onSearchCover: () -> Unit,
   onSave: () -> Unit,
@@ -468,18 +533,20 @@ private fun BookDetailsFormTab(
                   color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
               }
-              Button(
-                onClick = onOpenEpub,
-                shape = RoundedCornerShape(50),
-                modifier = Modifier.fillMaxWidth().testTag("detail_open_epub_button"),
-              ) {
-                Icon(
-                  Icons.AutoMirrored.Filled.MenuBook,
-                  contentDescription = null,
-                  modifier = Modifier.size(18.dp),
-                )
-                Spacer(Modifier.width(6.dp))
-                Text(stringResource(R.string.action_continue_reading))
+              if (showResumeEpubButton) {
+                Button(
+                  onClick = onOpenEpub,
+                  shape = RoundedCornerShape(50),
+                  modifier = Modifier.fillMaxWidth().testTag("detail_open_epub_button"),
+                ) {
+                  Icon(
+                    Icons.AutoMirrored.Filled.MenuBook,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp),
+                  )
+                  Spacer(Modifier.width(6.dp))
+                  Text(stringResource(R.string.action_continue_reading))
+                }
               }
               Row(
                 modifier = Modifier.fillMaxWidth(),

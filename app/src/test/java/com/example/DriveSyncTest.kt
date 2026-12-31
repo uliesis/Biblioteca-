@@ -78,6 +78,10 @@ class DriveSyncTest {
                 listOf(
                   SyncedBookmark("bm-1", spineIndex = 1, pageIndex = 4, scrollOffsetY = 0, side = "single", chapterTitle = "Libro I", createdAtMillis = 500L)
                 ),
+              highlights =
+                listOf(
+                  com.example.data.drive.SyncedHighlight("hl-1", spineIndex = 1, chapterTitle = "Libro I", quote = "El miedo mata la mente", note = "Cita icónica", color = "yellow", createdAtMillis = 550L)
+                ),
             ),
             SyncedBook(
               syncKey = keyLocalOnly,
@@ -115,6 +119,10 @@ class DriveSyncTest {
                 listOf(
                   SyncedBookmark("bm-2", spineIndex = 2, pageIndex = 9, scrollOffsetY = 0, side = "right", chapterTitle = "Libro II", createdAtMillis = 1800L)
                 ),
+              highlights =
+                listOf(
+                  com.example.data.drive.SyncedHighlight("hl-2", spineIndex = 2, chapterTitle = "Libro II", quote = "Arrakis", note = "", color = "blue", createdAtMillis = 1900L)
+                ),
             ),
             SyncedBook(
               syncKey = keyRemoteOnly,
@@ -146,6 +154,7 @@ class DriveSyncTest {
     assertTrue(mergedDune.chapters[1].isDone)
     assertEquals(1, mergedDune.chapters[0].epubSpineIndex) // EPUB spine link preserved
     assertEquals(2, mergedDune.bookmarks.size) // union of bookmarks from both devices
+    assertEquals(2, mergedDune.highlights.size) // union of highlights from both devices
 
     val mergedFundacion = merged.books.first { it.syncKey == keyRemoteOnly }
     assertNull(mergedFundacion.epubDriveFileName) // traversal filename rejected

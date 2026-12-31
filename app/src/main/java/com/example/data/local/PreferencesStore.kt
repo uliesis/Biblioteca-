@@ -13,10 +13,13 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.domain.model.AppLanguage
 import com.example.domain.model.BookmarkSide
+import com.example.domain.model.HighlightColor
 import com.example.domain.model.ReaderBookmark
 import com.example.domain.model.ReaderFontFamily
+import com.example.domain.model.ReaderHighlight
 import com.example.domain.model.ReaderNavigationMode
 import com.example.domain.model.ReaderSettings
+import com.example.domain.model.ReaderTextAlign
 import com.example.domain.model.ReaderTheme
 import java.net.URLDecoder
 import java.net.URLEncoder
@@ -84,8 +87,20 @@ class PreferencesStore(private val context: Context) {
       }
     }
 
-  suspend fun saveGlobalReaderSettings(settings: ReaderSettings) {
-    context.biblitecaDataStore.edit { prefs -> writeSettings(prefs, "global_", settings) }
+  suspend fun saveGlobalReaderSettings(
+    settings: ReaderSettings,
+    clearBookOverrides: Boolean = true,
+  ) {
+    context.biblitecaDataStore.edit { prefs ->
+      writeSettings(prefs, "global_", settings)
+      if (clearBookOverrides) {
+        val overrideKeys =
+          prefs.asMap().keys.filter { key ->
+            key.name.startsWith("book_") && key.name.endsWith("_has_override")
+          }
+        overrideKeys.forEach { prefs.remove(it) }
+      }
+    }
   }
 
   suspend fun saveBookReaderSettings(bookId: Long, settings: ReaderSettings) {
@@ -114,7 +129,28 @@ class PreferencesStore(private val context: Context) {
     }
   }
 
+  // --- Per-book Reader Highlights & Notes ---
+
+  fun observeBookHighlights(bookId: Long): Flow<List<ReaderHighlight>> =
+    context.biblitecaDataStore.data.map { prefs ->
+      deserializeHighlights(prefs[highlightsKey(bookId)])
+    }
+
+  suspend fun saveBookHighlights(bookId: Long, highlights: List<ReaderHighlight>) {
+    context.biblitecaDataStore.edit { prefs ->
+      prefs[highlightsKey(bookId)] = serializeHighlights(highlights)
+    }
+  }
+
+  suspend fun clearBookHighlights(bookId: Long) {
+    context.biblitecaDataStore.edit { prefs ->
+      prefs.remove(highlightsKey(bookId))
+    }
+  }
+
   private fun bookmarksKey(bookId: Long) = stringPreferencesKey("book_${bookId}_bookmarks_v1")
+
+  private fun highlightsKey(bookId: Long) = stringPreferencesKey("book_${bookId}_highlights_v1")
 
   private fun readSettings(prefs: Preferences, prefix: String): ReaderSettings =
     ReaderSettings(
@@ -124,6 +160,10 @@ class PreferencesStore(private val context: Context) {
       theme = ReaderTheme.fromKey(prefs[stringPreferencesKey("${prefix}theme")]),
       navigationMode = ReaderNavigationMode.fromKey(prefs[stringPreferencesKey("${prefix}nav_mode")]),
       fontFamily = ReaderFontFamily.fromKey(prefs[stringPreferencesKey("${prefix}font_family")]),
+      textAlign = ReaderTextAlign.fromKey(prefs[stringPreferencesKey("${prefix}text_align")]),
+      brightness = (prefs[floatPreferencesKey("${prefix}brightness")] ?: -1f).let {
+        if (it < 0f) -1f else it.coerceIn(0.05f, 1f)
+      },
       keepScreenOn = prefs[booleanPreferencesKey("${prefix}keep_screen_on")] ?: false,
       twoPageLandscape = prefs[booleanPreferencesKey("${prefix}two_page_landscape")] ?: true,
     )
@@ -139,6 +179,8 @@ class PreferencesStore(private val context: Context) {
     prefs[stringPreferencesKey("${prefix}theme")] = settings.theme.key
     prefs[stringPreferencesKey("${prefix}nav_mode")] = settings.navigationMode.key
     prefs[stringPreferencesKey("${prefix}font_family")] = settings.fontFamily.key
+    prefs[stringPreferencesKey("${prefix}text_align")] = settings.textAlign.key
+    prefs[floatPreferencesKey("${prefix}brightness")] = settings.brightness
     prefs[booleanPreferencesKey("${prefix}keep_screen_on")] = settings.keepScreenOn
     prefs[booleanPreferencesKey("${prefix}two_page_landscape")] = settings.twoPageLandscape
   }
@@ -179,6 +221,44 @@ class PreferencesStore(private val context: Context) {
             side = BookmarkSide.fromKey(parts[4]),
             chapterTitle = chapterTitle,
             createdAtMillis = parts[5].toLongOrNull() ?: 0L,
+          )
+        }
+        .toList()
+    }
+
+    internal fun serializeHighlights(highlights: List<ReaderHighlight>): String {
+      return highlights.joinToString("\n") { hl ->
+        val safeId = hl.id.replace("|", "_").replace("\n", "")
+        val encTitle = URLEncoder.encode(hl.chapterTitle, StandardCharsets.UTF_8.name())
+        val encQuote = URLEncoder.encode(hl.quote.take(800), StandardCharsets.UTF_8.name())
+        val encNote = URLEncoder.encode(hl.note.take(1200), StandardCharsets.UTF_8.name())
+        "$safeId|${hl.spineIndex}|${hl.color.key}|${hl.createdAtMillis}|$encTitle|$encQuote|$encNote"
+      }
+    }
+
+    internal fun deserializeHighlights(raw: String?): List<ReaderHighlight> {
+      if (raw.isNullOrBlank()) return emptyList()
+      return raw.lineSequence()
+        .mapNotNull { line ->
+          if (line.isBlank()) return@mapNotNull null
+          val parts = line.split("|", limit = 7)
+          if (parts.size < 6) return@mapNotNull null
+          val id = parts[0].takeIf { it.isNotBlank() } ?: return@mapNotNull null
+          fun dec(idx: Int): String =
+            parts.getOrNull(idx)?.let { encoded ->
+              runCatching { URLDecoder.decode(encoded, StandardCharsets.UTF_8.name()) }
+                .getOrDefault(encoded)
+            }.orEmpty()
+          val quote = dec(5)
+          if (quote.isBlank()) return@mapNotNull null
+          ReaderHighlight(
+            id = id,
+            spineIndex = parts[1].toIntOrNull()?.coerceAtLeast(0) ?: 0,
+            color = HighlightColor.fromKey(parts[2]),
+            createdAtMillis = parts[3].toLongOrNull() ?: 0L,
+            chapterTitle = dec(4),
+            quote = quote,
+            note = dec(6),
           )
         }
         .toList()

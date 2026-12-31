@@ -8,21 +8,30 @@ import com.example.data.local.Book
 import com.example.data.local.Chapter
 import com.example.data.repository.LibraryRepository
 import com.example.domain.model.BookProgress
+import com.example.domain.model.BookSearchResult
 import com.example.domain.model.BookmarkSide
 import com.example.domain.model.EpubChapterEntry
 import com.example.domain.model.EpubSpineItem
+import com.example.domain.model.HighlightColor
 import com.example.domain.model.ReaderBookmark
+import com.example.domain.model.ReaderHighlight
 import com.example.domain.model.ReaderNavigationMode
 import com.example.domain.model.ReaderPosition
 import com.example.domain.model.ReaderSettings
 import java.util.UUID
 import kotlin.math.abs
+import kotlin.math.roundToInt
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.jsoup.Jsoup
 
 sealed interface ReaderError {
   data object None : ReaderError
@@ -39,17 +48,24 @@ data class EpubReaderUiState(
   val progress: BookProgress = BookProgress(0, 0, 0, null, false),
   val tocEntries: List<EpubChapterEntry> = emptyList(),
   val spineItems: List<EpubSpineItem> = emptyList(),
+  val spineCharWeights: List<Int> = emptyList(),
   val currentSpineIndex: Int = 0,
   val currentAnchor: String? = null,
   val currentScrollY: Int = 0,
   val currentPageIndex: Int = 0,
   val totalPagesInChapter: Int = 1,
+  val pagePreviews: List<String> = emptyList(),
   val currentHtml: String = "",
   val currentHref: String = "",
   val settings: ReaderSettings = ReaderSettings(),
   val isLandscape: Boolean = false,
+  val topSafeInsetDp: Int = 32,
+  val bottomSafeInsetDp: Int = 16,
   val eInkMode: Boolean = false,
   val bookmarks: List<ReaderBookmark> = emptyList(),
+  val highlights: List<ReaderHighlight> = emptyList(),
+  val searchResults: List<BookSearchResult> = emptyList(),
+  val isSearchingBook: Boolean = false,
   val renderGeneration: Int = 0,
 ) {
   val isTwoPageSpreadActive: Boolean
@@ -74,15 +90,67 @@ data class EpubReaderUiState(
       return linked.isNotEmpty() && linked.all { it.isDone }
     }
 
-  val displayProgressPercent: Int
-    get() =
-      if (progress.usesChapters) {
-        progress.percent
-      } else if (spineItems.isNotEmpty()) {
-        (((currentSpineIndex + 1).toFloat() / spineItems.size.toFloat()) * 100f).toInt().coerceIn(0, 100)
-      } else {
-        progress.percent
+  /** Fraction [0f..1f] across the entire EPUB based on chapter character weights & page index. */
+  val bookReadingFraction: Float
+    get() {
+      if (spineItems.isEmpty()) return (progress.percent / 100f).coerceIn(0f, 1f)
+      val chapterFrac =
+        if (settings.navigationMode == ReaderNavigationMode.PAGED && totalPagesInChapter > 0) {
+          val pageAdvance = if (isTwoPageSpreadActive) 2 else 1
+          ((currentPageIndex + pageAdvance).coerceAtMost(totalPagesInChapter).toFloat() /
+            totalPagesInChapter.toFloat())
+            .coerceIn(0f, 1f)
+        } else {
+          0.5f
+        }
+      if (spineCharWeights.size == spineItems.size && spineCharWeights.sum() > 0) {
+        val totalChars = spineCharWeights.sum().toFloat()
+        val beforeChars = spineCharWeights.take(currentSpineIndex).sum().toFloat()
+        val curChars = spineCharWeights.getOrElse(currentSpineIndex) { 1 }.toFloat()
+        return ((beforeChars + curChars * chapterFrac) / totalChars).coerceIn(0f, 1f)
       }
+      return (((currentSpineIndex.toFloat() + chapterFrac) / spineItems.size.toFloat())).coerceIn(0f, 1f)
+    }
+
+  val displayProgressPercent: Int
+    get() = (bookReadingFraction * 100f).roundToInt().coerceIn(0, 100)
+
+  /** Global book percentage corresponding to a specific page index inside the current chapter. */
+  fun bookPercentForChapterPage(pageIndex: Int): Int {
+    if (spineItems.isEmpty()) return displayProgressPercent
+    val totalInCh = totalPagesInChapter.coerceAtLeast(1)
+    val pageAdvance = if (isTwoPageSpreadActive) 2 else 1
+    val chapterFrac =
+      ((pageIndex + pageAdvance).coerceAtMost(totalInCh).toFloat() / totalInCh.toFloat())
+        .coerceIn(0f, 1f)
+    val bookFrac =
+      if (spineCharWeights.size == spineItems.size && spineCharWeights.sum() > 0) {
+        val totalChars = spineCharWeights.sum().toFloat()
+        val beforeChars = spineCharWeights.take(currentSpineIndex).sum().toFloat()
+        val curChars = spineCharWeights.getOrElse(currentSpineIndex) { 1 }.toFloat()
+        ((beforeChars + curChars * chapterFrac) / totalChars).coerceIn(0f, 1f)
+      } else {
+        ((currentSpineIndex.toFloat() + chapterFrac) / spineItems.size.toFloat()).coerceIn(0f, 1f)
+      }
+    return (bookFrac * 100f).roundToInt().coerceIn(0, 100)
+  }
+
+  val estimatedTotalBookPages: Int
+    get() {
+      val declared = book?.pages ?: 0
+      if (declared > 0) return declared
+      val totalChars = spineCharWeights.sum()
+      if (totalChars > 0) {
+        return (totalChars / CHARS_PER_STANDARD_PAGE).coerceAtLeast(spineItems.size.coerceAtLeast(1))
+      }
+      return (spineItems.size * 12).coerceAtLeast(totalPagesInChapter)
+    }
+
+  val estimatedBookPage: Int
+    get() {
+      val total = estimatedTotalBookPages.coerceAtLeast(1)
+      return (bookReadingFraction * total).roundToInt().coerceIn(1, total)
+    }
 
   /** Whether the single-page view currently matches a saved bookmark. */
   val isSingleBookmarkActive: Boolean
@@ -115,6 +183,7 @@ data class EpubReaderUiState(
 
   companion object {
     const val SCROLL_BOOKMARK_TOLERANCE_PX = 160
+    private const val CHARS_PER_STANDARD_PAGE = 1450
   }
 }
 
@@ -130,10 +199,28 @@ class EpubReaderViewModel(
 
   private var parsedEpub: ParsedEpub? = null
   private var lastSavedPosition: ReaderPosition? = null
+  private var lastPersistedSettings: ReaderSettings? = null
+  private var pendingSearchQuote: String? = null
+  private var searchJob: Job? = null
+
+  private var footerSingular: String = "Queda 1 página en el capítulo"
+  private var footerPlural: String = "Quedan %1\$d páginas en el capítulo"
+  private var footerLast: String = "Última página del capítulo"
 
   init {
     observeBookAndSettings()
     loadEpub()
+  }
+
+  fun setFooterLabels(singular: String, plural: String, lastPage: String) {
+    val changed =
+      footerSingular != singular || footerPlural != plural || footerLast != lastPage
+    footerSingular = singular
+    footerPlural = plural
+    footerLast = lastPage
+    if (changed && parsedEpub != null) {
+      renderCurrentChapter(preserveOffset = true)
+    }
   }
 
   private fun observeBookAndSettings() {
@@ -148,9 +235,14 @@ class EpubReaderViewModel(
     }
     viewModelScope.launch {
       repository.observeBookReaderSettings(bookId).collect { settings ->
-        val changed = _uiState.value.settings != settings
+        val prevPersisted = lastPersistedSettings
+        lastPersistedSettings = settings
+        if (prevPersisted == settings && _uiState.value.settings == settings) return@collect
+        val prev = _uiState.value.settings
+        val needsHtmlRerender =
+          prev.copy(brightness = settings.brightness) != settings
         _uiState.update { it.copy(settings = settings) }
-        if (changed && parsedEpub != null) {
+        if (needsHtmlRerender && parsedEpub != null) {
           renderCurrentChapter(preserveOffset = true)
         }
       }
@@ -160,16 +252,28 @@ class EpubReaderViewModel(
         _uiState.update { it.copy(bookmarks = bookmarks) }
       }
     }
+    viewModelScope.launch {
+      repository.observeBookHighlights(bookId).collect { highlights ->
+        _uiState.update { it.copy(highlights = highlights) }
+      }
+    }
   }
 
   private fun loadEpub() {
     viewModelScope.launch {
       _uiState.update { it.copy(isLoading = true, error = ReaderError.None) }
       try {
+        val persistedSettings = repository.observeBookReaderSettings(bookId).first()
+        lastPersistedSettings = persistedSettings
         val snapshot = repository.observeBookWithProgress(bookId).first { it != null }
         val loadedBook = snapshot!!.book
         _uiState.update {
-          it.copy(book = loadedBook, bookChapters = snapshot.chapters, progress = snapshot.progress)
+          it.copy(
+            settings = persistedSettings,
+            book = loadedBook,
+            bookChapters = snapshot.chapters,
+            progress = snapshot.progress,
+          )
         }
         finishLoad(loadedBook)
       } catch (_: Exception) {
@@ -222,6 +326,18 @@ class EpubReaderViewModel(
     }
     renderCurrentChapter(preserveOffset = true)
     persistPosition(startSpine, startScrollY, startPage, startAnchor)
+    computeBookSpineWeights(parsed)
+  }
+
+  private fun computeBookSpineWeights(parsed: ParsedEpub) {
+    viewModelScope.launch(Dispatchers.Default) {
+      val weights =
+        parsed.metadata.spineItems.indices.map { idx ->
+          val html = parsed.readSpineHtml(idx)
+          Jsoup.parse(html).body().text().length.coerceAtLeast(100)
+        }
+      _uiState.update { it.copy(spineCharWeights = weights) }
+    }
   }
 
   fun setLandscape(isLandscape: Boolean) {
@@ -231,6 +347,19 @@ class EpubReaderViewModel(
     _uiState.update { it.copy(isLandscape = isLandscape) }
     val nextSpread = _uiState.value.isTwoPageSpreadActive
     if (prevSpread != nextSpread && parsedEpub != null) {
+      renderCurrentChapter(preserveOffset = true)
+    }
+  }
+
+  fun setSafeInsets(topDp: Int, bottomDp: Int) {
+    val clampedTop = topDp.coerceIn(0, 96)
+    val clampedBottom = bottomDp.coerceIn(0, 72)
+    val prev = _uiState.value
+    if (abs(prev.topSafeInsetDp - clampedTop) < 2 && abs(prev.bottomSafeInsetDp - clampedBottom) < 2) {
+      return
+    }
+    _uiState.update { it.copy(topSafeInsetDp = clampedTop, bottomSafeInsetDp = clampedBottom) }
+    if (parsedEpub != null) {
       renderCurrentChapter(preserveOffset = true)
     }
   }
@@ -248,12 +377,14 @@ class EpubReaderViewModel(
   fun navigateToSpine(spineIndex: Int, anchor: String? = null) {
     val parsed = parsedEpub ?: return
     val clamped = spineIndex.coerceIn(0, parsed.metadata.spineItems.lastIndex)
+    pendingSearchQuote = null
     _uiState.update {
       it.copy(
         currentSpineIndex = clamped,
         currentAnchor = anchor,
         currentScrollY = 0,
         currentPageIndex = 0,
+        pagePreviews = emptyList(),
       )
     }
     renderCurrentChapter(preserveOffset = false)
@@ -282,17 +413,163 @@ class EpubReaderViewModel(
       persistPosition(targetSpine, bookmark.scrollOffsetY, targetPage, null)
       onSameChapterJump(targetPage, bookmark.scrollOffsetY)
     } else {
+      pendingSearchQuote = null
       _uiState.update {
         it.copy(
           currentSpineIndex = targetSpine,
           currentAnchor = null,
           currentScrollY = bookmark.scrollOffsetY,
           currentPageIndex = targetPage,
+          pagePreviews = emptyList(),
         )
       }
       renderCurrentChapter(preserveOffset = true)
       persistPosition(targetSpine, bookmark.scrollOffsetY, targetPage, null)
     }
+  }
+
+  fun jumpToQuoteInSpine(
+    spineIndex: Int,
+    quote: String,
+    onSameChapterFind: (quote: String) -> Unit,
+  ) {
+    val parsed = parsedEpub ?: return
+    val clamped = spineIndex.coerceIn(0, parsed.metadata.spineItems.lastIndex)
+    if (clamped == _uiState.value.currentSpineIndex) {
+      onSameChapterFind(quote)
+    } else {
+      pendingSearchQuote = quote
+      _uiState.update {
+        it.copy(
+          currentSpineIndex = clamped,
+          currentAnchor = null,
+          currentScrollY = 0,
+          currentPageIndex = 0,
+          pagePreviews = emptyList(),
+        )
+      }
+      renderCurrentChapter(preserveOffset = false)
+      persistPosition(clamped, 0, 0, null)
+    }
+  }
+
+  fun saveHighlight(
+    quote: String,
+    color: HighlightColor,
+    note: String = "",
+    existingId: String? = null,
+  ): ReaderHighlight {
+    val state = _uiState.value
+    val cleanQuote = quote.replace(Regex("\\s+"), " ").trim()
+    val existing =
+      existingId?.let { id -> state.highlights.firstOrNull { it.id == id } }
+        ?: state.highlights.firstOrNull {
+          it.spineIndex == state.currentSpineIndex &&
+            it.quote.equals(cleanQuote, ignoreCase = true)
+        }
+    val item =
+      if (existing != null) {
+        existing.copy(
+          color = color,
+          note = note.trim(),
+          chapterTitle = existing.chapterTitle.ifBlank { state.currentChapterTitle },
+        )
+      } else {
+        ReaderHighlight(
+          id = UUID.randomUUID().toString(),
+          spineIndex = state.currentSpineIndex,
+          chapterTitle = state.currentChapterTitle,
+          quote = cleanQuote,
+          note = note.trim(),
+          color = color,
+          createdAtMillis = System.currentTimeMillis(),
+        )
+      }
+    val updated =
+      (state.highlights.filterNot { it.id == item.id } + item)
+        .sortedWith(compareBy<ReaderHighlight> { it.spineIndex }.thenBy { it.createdAtMillis })
+    _uiState.update { it.copy(highlights = updated) }
+    viewModelScope.launch { repository.saveBookHighlights(bookId, updated) }
+    return item
+  }
+
+  fun deleteHighlight(highlightId: String) {
+    val updated = _uiState.value.highlights.filterNot { it.id == highlightId }
+    _uiState.update { it.copy(highlights = updated) }
+    viewModelScope.launch { repository.saveBookHighlights(bookId, updated) }
+  }
+
+  fun findHighlightById(id: String): ReaderHighlight? =
+    _uiState.value.highlights.firstOrNull { it.id == id }
+
+  fun searchInBook(rawQuery: String) {
+    val parsed = parsedEpub ?: return
+    val query = rawQuery.trim()
+    searchJob?.cancel()
+    if (query.length < 2) {
+      _uiState.update { it.copy(searchResults = emptyList(), isSearchingBook = false) }
+      return
+    }
+    searchJob =
+      viewModelScope.launch {
+        _uiState.update { it.copy(isSearchingBook = true) }
+        val results =
+          withContext(Dispatchers.Default) {
+            val state = _uiState.value
+            val found = mutableListOf<BookSearchResult>()
+            val lowerQuery = query.lowercase()
+            for (spine in parsed.metadata.spineItems) {
+              if (found.size >= 80) break
+              val plain =
+                Jsoup.parse(parsed.readSpineHtml(spine.spineIndex))
+                  .body()
+                  .text()
+                  .replace(Regex("\\s+"), " ")
+              if (plain.isBlank()) continue
+              val lowerPlain = plain.lowercase()
+              val chTitle =
+                state.tocEntries.firstOrNull { it.spineIndex == spine.spineIndex }?.title
+                  ?: spine.title
+              var startIdx = 0
+              var perChapterHits = 0
+              while (perChapterHits < 8 && found.size < 80) {
+                val hit = lowerPlain.indexOf(lowerQuery, startIdx)
+                if (hit < 0) break
+                val snippetStart = (hit - 48).coerceAtLeast(0)
+                val snippetEnd = (hit + query.length + 72).coerceAtMost(plain.length)
+                val prefix = if (snippetStart > 0) "…" else ""
+                val suffix = if (snippetEnd < plain.length) "…" else ""
+                val snippet = prefix + plain.substring(snippetStart, snippetEnd).trim() + suffix
+                found.add(
+                  BookSearchResult(
+                    spineIndex = spine.spineIndex,
+                    chapterTitle = chTitle,
+                    snippet = snippet,
+                    query = query,
+                  )
+                )
+                startIdx = hit + query.length
+                perChapterHits++
+              }
+            }
+            found
+          }
+        _uiState.update { it.copy(searchResults = results, isSearchingBook = false) }
+      }
+  }
+
+  fun clearSearchResults() {
+    searchJob?.cancel()
+    _uiState.update { it.copy(searchResults = emptyList(), isSearchingBook = false) }
+  }
+
+  fun onPagePreviewsReady(jsonArrayStr: String) {
+    val parsedList =
+      runCatching {
+        val arr = JSONArray(jsonArrayStr)
+        List(arr.length()) { i -> arr.optString(i, "") }
+      }.getOrDefault(emptyList())
+    _uiState.update { it.copy(pagePreviews = parsedList) }
   }
 
   fun toggleBookmark(side: BookmarkSide, onResult: (added: Boolean) -> Unit) {
@@ -355,9 +632,25 @@ class EpubReaderViewModel(
     return true
   }
 
-  fun goPreviousChapter() {
-    val idx = _uiState.value.currentSpineIndex
-    if (idx > 0) navigateToSpine(idx - 1)
+  fun goPreviousChapter(openAtLastPage: Boolean = true) {
+    val state = _uiState.value
+    val idx = state.currentSpineIndex
+    if (idx <= 0) return
+    val targetSpine = idx - 1
+    val isPaged = state.settings.navigationMode == ReaderNavigationMode.PAGED
+    val startPage = if (openAtLastPage && isPaged) -1 else 0
+    pendingSearchQuote = null
+    _uiState.update {
+      it.copy(
+        currentSpineIndex = targetSpine,
+        currentAnchor = null,
+        currentScrollY = 0,
+        currentPageIndex = startPage,
+        pagePreviews = emptyList(),
+      )
+    }
+    renderCurrentChapter(preserveOffset = startPage < 0)
+    persistPosition(targetSpine, 0, startPage.coerceAtLeast(0), null)
   }
 
   fun goNextChapter() {
@@ -404,8 +697,11 @@ class EpubReaderViewModel(
   }
 
   fun updateSettingsPreview(settings: ReaderSettings) {
+    val prev = _uiState.value.settings
+    val onlyBrightnessChanged =
+      prev.copy(brightness = settings.brightness) == settings
     _uiState.update { it.copy(settings = settings) }
-    if (parsedEpub != null) {
+    if (!onlyBrightnessChanged && parsedEpub != null) {
       renderCurrentChapter(preserveOffset = true)
     }
   }
@@ -419,7 +715,9 @@ class EpubReaderViewModel(
 
   fun saveSettingsGlobally(settings: ReaderSettings, onSaved: () -> Unit) {
     viewModelScope.launch {
-      repository.preferencesStore.saveGlobalReaderSettings(settings)
+      repository.preferencesStore.saveGlobalReaderSettings(settings, clearBookOverrides = true)
+      lastPersistedSettings = settings
+      _uiState.update { it.copy(settings = settings) }
       onSaved()
     }
   }
@@ -429,6 +727,9 @@ class EpubReaderViewModel(
     val state = _uiState.value
     val item = parsed.metadata.spineItems.getOrNull(state.currentSpineIndex) ?: return
     val rawHtml = parsed.readSpineHtml(state.currentSpineIndex)
+    val chapterHighlights = state.highlights.filter { it.spineIndex == state.currentSpineIndex }
+    val searchQuote = pendingSearchQuote
+    pendingSearchQuote = null
     val rendered =
       EpubHtmlRenderer.renderChapterHtml(
         rawXhtml = rawHtml,
@@ -438,6 +739,14 @@ class EpubReaderViewModel(
         initialPageIndex = if (preserveOffset) state.currentPageIndex else 0,
         isTwoPageSpread = state.isTwoPageSpreadActive,
         eInkMode = state.eInkMode,
+        highlights = chapterHighlights,
+        bookProgressPercent = state.displayProgressPercent,
+        footerPagesLeftSingular = footerSingular,
+        footerPagesLeftPlural = footerPlural,
+        footerLastPageLabel = footerLast,
+        initialSearchQuote = searchQuote,
+        topSafeInsetDp = state.topSafeInsetDp,
+        bottomSafeInsetDp = state.bottomSafeInsetDp,
       )
     _uiState.update {
       it.copy(

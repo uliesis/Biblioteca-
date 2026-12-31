@@ -13,7 +13,9 @@ import com.example.data.local.ReadingStatus
 import com.example.data.repository.LibraryRepository
 import com.example.domain.model.AppLanguage
 import com.example.domain.model.BookProgress
+import com.example.domain.model.HighlightColor
 import com.example.domain.model.OpenLibraryCandidate
+import com.example.domain.model.ReaderHighlight
 import com.example.domain.usecase.BookValidationResult
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -109,6 +111,7 @@ sealed interface LoadingKind {
 data class BookDetailUiState(
   val form: BookFormState = BookFormState(),
   val chapters: List<Chapter> = emptyList(),
+  val highlights: List<ReaderHighlight> = emptyList(),
   val progress: BookProgress = BookProgress(0, 0, 0, null, false),
   val publishers: List<Publisher> = emptyList(),
   val language: AppLanguage = AppLanguage.ES,
@@ -193,6 +196,11 @@ class BookDetailViewModel(
             )
           }
         }
+      }
+    }
+    viewModelScope.launch {
+      repository.observeBookHighlights(bookId).collect { highlights ->
+        _uiState.update { it.copy(highlights = highlights) }
       }
     }
   }
@@ -378,6 +386,36 @@ class BookDetailViewModel(
       } finally {
         _uiState.update { it.copy(loading = LoadingKind.None) }
       }
+    }
+  }
+
+  fun updateHighlight(
+    highlight: ReaderHighlight,
+    newNote: String,
+    newColor: HighlightColor,
+    onDone: () -> Unit,
+  ) {
+    val bookId = _uiState.value.form.id
+    if (bookId == 0L) return
+    val updated =
+      _uiState.value.highlights.map { item ->
+        if (item.id == highlight.id) item.copy(note = newNote.trim(), color = newColor) else item
+      }
+    _uiState.update { it.copy(highlights = updated) }
+    viewModelScope.launch {
+      repository.saveBookHighlights(bookId, updated)
+      onDone()
+    }
+  }
+
+  fun deleteHighlight(highlightId: String, onDone: () -> Unit) {
+    val bookId = _uiState.value.form.id
+    if (bookId == 0L) return
+    val updated = _uiState.value.highlights.filterNot { it.id == highlightId }
+    _uiState.update { it.copy(highlights = updated) }
+    viewModelScope.launch {
+      repository.saveBookHighlights(bookId, updated)
+      onDone()
     }
   }
 

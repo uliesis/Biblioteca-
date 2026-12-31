@@ -87,6 +87,7 @@ object DriveSyncMerger {
 
     val mergedChapters = mergeChapters(local.chapters, remote.chapters, remoteIsNewer)
     val mergedBookmarks = mergeBookmarks(local.bookmarks, remote.bookmarks)
+    val mergedHighlights = mergeHighlights(local.highlights, remote.highlights)
 
     // Choose richer EPUB link (prefer newer epubLinkedAt if both have an EPUB)
     val localHasEpub = !local.epubSha256.isNullOrBlank() || DriveSyncKeyUtil.isSafeDriveEpubName(local.epubDriveFileName)
@@ -140,6 +141,7 @@ object DriveSyncMerger {
         lastReadPosition = primary.lastReadPosition ?: secondary.lastReadPosition,
         chapters = mergedChapters,
         bookmarks = mergedBookmarks,
+        highlights = mergedHighlights,
       )
     )
   }
@@ -203,6 +205,28 @@ object DriveSyncMerger {
       compareBy<SyncedBookmark> { it.spineIndex }
         .thenBy { it.pageIndex }
         .thenBy { it.scrollOffsetY }
+    )
+  }
+
+  private fun mergeHighlights(
+    local: List<SyncedHighlight>,
+    remote: List<SyncedHighlight>,
+  ): List<SyncedHighlight> {
+    val dedup = linkedMapOf<String, SyncedHighlight>()
+    (local + remote).forEach { hl ->
+      val key = "${hl.spineIndex}|${hl.quote.trim().lowercase()}"
+      val existing = dedup[key]
+      if (existing == null || hl.createdAtMillis > existing.createdAtMillis) {
+        dedup[key] =
+          if (existing != null && hl.note.isBlank() && existing.note.isNotBlank()) {
+            hl.copy(note = existing.note)
+          } else {
+            hl
+          }
+      }
+    }
+    return dedup.values.sortedWith(
+      compareBy<SyncedHighlight> { it.spineIndex }.thenByDescending { it.createdAtMillis }
     )
   }
 

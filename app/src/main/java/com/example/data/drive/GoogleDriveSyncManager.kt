@@ -12,10 +12,13 @@ import com.example.data.local.Publisher
 import com.example.data.local.PublisherDao
 import com.example.data.local.ReadingStatus
 import com.example.domain.model.BookmarkSide
+import com.example.domain.model.HighlightColor
 import com.example.domain.model.ReaderBookmark
 import com.example.domain.model.ReaderFontFamily
+import com.example.domain.model.ReaderHighlight
 import com.example.domain.model.ReaderNavigationMode
 import com.example.domain.model.ReaderSettings
+import com.example.domain.model.ReaderTextAlign
 import com.example.domain.model.ReaderTheme
 import com.squareup.moshi.Moshi
 import java.io.File
@@ -113,6 +116,18 @@ class GoogleDriveSyncManager(
                 createdAtMillis = bm.createdAtMillis,
               )
             }
+          val highlights =
+            preferencesStore.observeBookHighlights(book.id).first().map { hl ->
+              SyncedHighlight(
+                id = hl.id,
+                spineIndex = hl.spineIndex,
+                chapterTitle = hl.chapterTitle,
+                quote = hl.quote,
+                note = hl.note,
+                color = hl.color.key,
+                createdAtMillis = hl.createdAtMillis,
+              )
+            }
           SyncedBook(
             syncKey = DriveSyncKeyUtil.computeSyncKey(book.title, book.author, book.isbn),
             title = book.title,
@@ -138,6 +153,7 @@ class GoogleDriveSyncManager(
             lastReadPosition = book.lastReadPosition,
             chapters = chapters,
             bookmarks = bookmarks,
+            highlights = highlights,
           )
         }
 
@@ -256,6 +272,22 @@ class GoogleDriveSyncManager(
           preferencesStore.saveBookBookmarks(localBookId, restoredBookmarks)
         }
 
+        if (synced.highlights.isNotEmpty()) {
+          val restoredHighlights =
+            synced.highlights.map { hl ->
+              ReaderHighlight(
+                id = hl.id,
+                spineIndex = hl.spineIndex,
+                chapterTitle = hl.chapterTitle,
+                quote = hl.quote,
+                note = hl.note,
+                color = HighlightColor.fromKey(hl.color),
+                createdAtMillis = hl.createdAtMillis,
+              )
+            }
+          preferencesStore.saveBookHighlights(localBookId, restoredHighlights)
+        }
+
         // Queue EPUB binary download if this book has an EPUB in Drive that isn't present locally
         if (includeEpubs && DriveSyncKeyUtil.isSafeDriveEpubName(synced.epubDriveFileName)) {
           val remoteEntry = remoteFilesByName[synced.epubDriveFileName]
@@ -334,6 +366,8 @@ class GoogleDriveSyncManager(
       theme = theme.key,
       navigationMode = navigationMode.key,
       fontFamily = fontFamily.key,
+      textAlign = textAlign.key,
+      brightness = brightness,
       keepScreenOn = keepScreenOn,
       twoPageLandscape = twoPageLandscape,
     )
@@ -346,6 +380,8 @@ class GoogleDriveSyncManager(
       theme = ReaderTheme.fromKey(theme),
       navigationMode = ReaderNavigationMode.fromKey(navigationMode),
       fontFamily = ReaderFontFamily.fromKey(fontFamily),
+      textAlign = ReaderTextAlign.fromKey(textAlign),
+      brightness = if (brightness < 0f) -1f else brightness.coerceIn(0.05f, 1f),
       keepScreenOn = keepScreenOn,
       twoPageLandscape = twoPageLandscape,
     )

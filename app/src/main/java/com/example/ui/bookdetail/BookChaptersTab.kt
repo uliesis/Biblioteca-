@@ -59,6 +59,8 @@ import com.example.ui.components.ExpressiveProgressBar
 @Composable
 fun BookChaptersTab(
   state: BookDetailUiState,
+  showResumeEpubButton: Boolean = false,
+  onResumeEpub: () -> Unit = {},
   onAddChapter: (String) -> Unit,
   onRenameChapter: (Chapter, String) -> Unit,
   onToggleDone: (Chapter, Boolean) -> Unit,
@@ -108,6 +110,21 @@ fun BookChaptersTab(
             color = MaterialTheme.colorScheme.onSurface,
           )
           ExpressiveProgressBar(percent = state.progress.percent)
+          if (showResumeEpubButton && !state.form.epubLocalPath.isNullOrBlank()) {
+            Button(
+              onClick = onResumeEpub,
+              shape = RoundedCornerShape(50),
+              modifier = Modifier.fillMaxWidth().testTag("chapters_resume_epub_button"),
+            ) {
+              Icon(
+                Icons.AutoMirrored.Filled.MenuBook,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+              )
+              Spacer(Modifier.width(6.dp))
+              Text(stringResource(R.string.action_continue_reading))
+            }
+          }
         }
         Row(
           modifier = Modifier.fillMaxWidth(),

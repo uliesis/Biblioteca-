@@ -169,12 +169,16 @@ fun ReadingScreen(
                 },
                 onDetailClick = { onBookDetailClick(item.book.id) },
                 onOpenEpubClick = {
-                  val nextCh = item.progress.nextChapter
-                  onOpenEpubClick(
-                    item.book.id,
-                    nextCh?.epubSpineIndex,
-                    nextCh?.epubAnchor,
-                  )
+                  if (!item.book.lastReadPosition.isNullOrBlank()) {
+                    onOpenEpubClick(item.book.id, null, null)
+                  } else {
+                    val nextCh = item.progress.nextChapter
+                    onOpenEpubClick(
+                      item.book.id,
+                      nextCh?.epubSpineIndex,
+                      nextCh?.epubAnchor,
+                    )
+                  }
                 },
               )
             }
@@ -200,6 +204,7 @@ private fun ReadingCard(
   var statusMenuExpanded by remember { mutableStateOf(false) }
 
   ElevatedCard(
+    onClick = onDetailClick,
     shape = RoundedCornerShape(24.dp),
     colors =
       CardDefaults.elevatedCardColors(

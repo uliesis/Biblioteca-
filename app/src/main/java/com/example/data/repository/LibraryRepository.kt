@@ -20,6 +20,7 @@ import com.example.domain.model.AppLanguage
 import com.example.domain.model.BookWithProgress
 import com.example.domain.model.OpenLibraryCandidate
 import com.example.domain.model.ReaderBookmark
+import com.example.domain.model.ReaderHighlight
 import com.example.domain.model.ReaderPosition
 import com.example.domain.model.ReaderSettings
 import com.example.domain.usecase.BookProgressUseCase
@@ -84,6 +85,13 @@ class LibraryRepository(
     preferencesStore.saveBookBookmarks(bookId, bookmarks)
   }
 
+  fun observeBookHighlights(bookId: Long): Flow<List<ReaderHighlight>> =
+    preferencesStore.observeBookHighlights(bookId)
+
+  suspend fun saveBookHighlights(bookId: Long, highlights: List<ReaderHighlight>) {
+    preferencesStore.saveBookHighlights(bookId, highlights)
+  }
+
   val globalReaderSettings: Flow<ReaderSettings> = preferencesStore.globalReaderSettings
 
   // --- Books ---
@@ -128,6 +136,7 @@ class LibraryRepository(
     bookDao.deleteBookById(bookId)
     epubStorage.deleteLocalEpub(book?.epubLocalPath)
     preferencesStore.clearBookBookmarks(bookId)
+    preferencesStore.clearBookHighlights(bookId)
   }
 
   // --- Publishers ---
@@ -280,7 +289,7 @@ class LibraryRepository(
     bookDao.updateEpubMetadata(bookId, null, null, null)
     bookDao.updateLastReadPosition(bookId, null)
     preferencesStore.clearBookBookmarks(bookId)
-    // Preserve book's chapters and their isDone state; clear EPUB link pointers
+    // Preserve highlights, notes, chapters, and their isDone state even after the EPUB is removed
     val existing = chapterDao.getChaptersForBook(bookId)
     if (existing.isNotEmpty()) {
       chapterDao.updateChapters(
