@@ -104,9 +104,21 @@ object EpubHtmlRenderer {
   ): String {
     val (bgColor, textColor, linkColor) =
       when (settings.theme) {
-        ReaderTheme.LIGHT -> Triple("#FAF7F2", "#1E1D1A", "#1B4D43")
+        ReaderTheme.LIGHT -> Triple("#FFFFFF", "#1E1D1A", "#1B4D43")
         ReaderTheme.SEPIA -> Triple("#F3E8D2", "#3A2C1D", "#8A4322")
         ReaderTheme.DARK -> Triple("#151412", "#E6E0D6", "#89D0C2")
+      }
+    val carouselBackdropColor =
+      when (settings.theme) {
+        ReaderTheme.DARK -> "#0B0A09"
+        ReaderTheme.SEPIA -> "#E6D9C0"
+        ReaderTheme.LIGHT -> "#F3F4F6"
+      }
+    val carouselCardBorderColor =
+      when (settings.theme) {
+        ReaderTheme.DARK -> "rgba(255,255,255,0.12)"
+        ReaderTheme.SEPIA -> "rgba(58,44,29,0.14)"
+        ReaderTheme.LIGHT -> "rgba(0,0,0,0.08)"
       }
     val spineDarkColor =
       when (settings.theme) {
@@ -118,7 +130,7 @@ object EpubHtmlRenderer {
       when (settings.theme) {
         ReaderTheme.DARK -> "#1C1A17"
         ReaderTheme.SEPIA -> "#ECDFC7"
-        ReaderTheme.LIGHT -> "#F4EFE6"
+        ReaderTheme.LIGHT -> "#F5F5F5"
       }
     val shadowEdgeColor =
       when (settings.theme) {
@@ -224,7 +236,7 @@ object EpubHtmlRenderer {
     val marginPx = settings.horizontalMarginDp
     val topPadPx = (topSafeInsetDp + 10).coerceIn(28, 112)
     val footerBottomPx = (bottomSafeInsetDp + 8).coerceIn(14, 72)
-    val bottomPadPx = footerBottomPx + 30
+    val bottomPadPx = footerBottomPx + 34
     val fontSize = settings.fontSizeSp
     val lineHeight = settings.lineHeight
     val safeAnchor = escapeJsString(initialAnchor.orEmpty())
@@ -237,9 +249,9 @@ object EpubHtmlRenderer {
       isPaged &&
         !eInkMode &&
         entryTurn != null &&
-        entryTurn.fromLeftHtml.isNotBlank()
+        (entryTurn.fromLeftHtml.isNotBlank() || entryTurn.fromRightHtml.isNotBlank())
     val entryTurnDir = if (hasEntryTurn && entryTurn!!.direction > 0) 1 else -1
-    val entryStartProgress = entryTurn?.startProgress?.coerceIn(0f, 0.94f) ?: 0f
+    val entryStartProgress = entryTurn?.startProgress?.coerceIn(0f, 1.0f) ?: 0f
     val entryFingerYFrac = entryTurn?.fingerYFraction?.coerceIn(0.05f, 0.95f) ?: 0.78f
     val safeEntryLeftHtml =
       if (hasEntryTurn) SCRIPT_TAG_REGEX.replace(entryTurn!!.fromLeftHtml, "") else ""
@@ -466,13 +478,15 @@ object EpubHtmlRenderer {
           position: fixed;
           inset: 0;
           z-index: 40;
-          background: ${if (eInkMode) bgColor else "rgba(0, 0, 0, 0.50)"};
+          background: ${if (eInkMode) bgColor else carouselBackdropColor};
           box-sizing: border-box;
           align-items: center;
           justify-content: center;
           touch-action: pan-x;
           -webkit-user-select: none;
           user-select: none;
+          opacity: 1;
+          transition: ${if (eInkMode) "none" else "opacity 200ms ease-out"};
         }
         #mini-carousel-track {
           display: flex;
@@ -485,8 +499,11 @@ object EpubHtmlRenderer {
           scroll-snap-type: x mandatory;
           -webkit-overflow-scrolling: touch;
           box-sizing: border-box;
-          padding: 12px 36px;
+          padding: 16px 36px;
           scrollbar-width: none;
+          transform-origin: center center;
+          -webkit-transform-origin: center center;
+          will-change: transform;
         }
         #mini-carousel-track::-webkit-scrollbar {
           display: none;
@@ -495,31 +512,24 @@ object EpubHtmlRenderer {
           flex: 0 0 auto;
           scroll-snap-align: center;
           background-color: $bgColor;
-          border-radius: 10px;
+          border-radius: 12px;
           box-sizing: border-box;
           display: flex;
           flex-direction: column;
           overflow: hidden;
-          border: 1.5px solid rgba(128, 128, 128, 0.30);
-          box-shadow: ${if (eInkMode) "none" else "0 6px 20px rgba(0, 0, 0, 0.30)"};
+          border: 1px solid $carouselCardBorderColor;
+          box-shadow: ${if (eInkMode) "none" else "0 4px 16px rgba(0, 0, 0, 0.08)"};
           cursor: pointer;
           position: relative;
         }
         .mini-page-card.mini-current {
-          border-width: 2.5px;
-          box-shadow: ${if (eInkMode) "none" else "0 10px 28px rgba(0, 0, 0, 0.42)"};
+          border: 1px solid $carouselCardBorderColor;
+          box-shadow: ${if (eInkMode) "none" else "0 10px 28px rgba(0, 0, 0, 0.14)"};
         }
-        .mini-card-header {
+        .mini-card-top-pad {
           flex: 0 0 auto;
-          padding: 8px 12px 4px 12px;
-          font-size: 9px !important;
-          line-height: 1.2 !important;
-          color: $textColor !important;
-          opacity: 0.56;
-          white-space: nowrap;
-          overflow: hidden;
-          text-overflow: ellipsis;
-          font-family: system-ui, -apple-system, sans-serif !important;
+          height: 10px;
+          background-color: $bgColor;
         }
         .mini-card-viewport {
           flex: 1 1 auto;
@@ -564,7 +574,7 @@ object EpubHtmlRenderer {
           flex-shrink: 0;
           font-weight: 600;
         }
-        ${if (eInkMode) "#curl-overlay, .fold-layer, .fold-back-sheet { transition: none !important; }" else ""}
+        ${if (eInkMode) "#curl-overlay, .fold-layer, .fold-back-sheet, #mini-carousel-overlay, #mini-carousel-track { transition: none !important; }" else ""}
         """.trimIndent()
       } else {
         """
@@ -723,7 +733,7 @@ object EpubHtmlRenderer {
             var boundaryDragMode = 0;
             var TOP_PAD = $topPadPx;
             var BOTTOM_PAD = $bottomPadPx;
-            var GLYPH_PAD = 6;
+            var GLYPH_PAD = 4;
             var FOOTER_ONE = '$safeFooterOne';
             var FOOTER_MANY = '$safeFooterMany';
             var FOOTER_LAST = '$safeFooterLast';
@@ -766,6 +776,8 @@ object EpubHtmlRenderer {
             var turnRafId = 0;
             var miniCarouselOpen = false;
             var miniCarouselCards = [];
+            var miniCarouselAnimToken = 0;
+            var miniCarouselCloseTimer = null;
 
             function reportProgress(scrollY, pageIdx, pagesCount) {
               if (window.BiblitecaBridge) {
@@ -942,24 +954,14 @@ object EpubHtmlRenderer {
                 var node;
                 while ((node = walker.nextNode())) {
                   if (!node.nodeValue || !node.nodeValue.trim()) continue;
-                  var parentEl = node.parentElement;
-                  var extraPad = 1.5;
-                  if (parentEl && window.getComputedStyle) {
-                    var cs = window.getComputedStyle(parentEl);
-                    var fs = parseFloat(cs.fontSize) || 18;
-                    var lh = parseFloat(cs.lineHeight);
-                    if (isFinite(lh) && lh > fs) {
-                      extraPad = Math.min(4.5, Math.max(1.5, (lh - fs) * 0.22));
-                    }
-                  }
                   range.selectNodeContents(node);
                   var rects = range.getClientRects();
                   for (var i = 0; i < rects.length; i++) {
                     var r = rects[i];
                     if (r.height > 0.5 && r.width > 0.5) {
                       rawBands.push({
-                        top: Math.max(0, (r.top - baseTop) - extraPad),
-                        bottom: (r.bottom - baseTop) + extraPad
+                        top: Math.max(0, r.top - baseTop),
+                        bottom: r.bottom - baseTop
                       });
                     }
                   }
@@ -1030,27 +1032,34 @@ object EpubHtmlRenderer {
                   lastSafeBottom = curStart;
                 }
 
-                // Require GLYPH_PAD clearance below the band so descenders never touch the bottom clip
+                // Require clean bottom clearance so descenders never touch the page clip
                 if ((b.bottom + GLYPH_PAD) - curStart <= pageH) {
                   lastSafeBottom = Math.max(lastSafeBottom, b.bottom);
                   hasBandInPage = true;
                 } else {
                   if (hasBandInPage && lastSafeBottom > curStart + 2) {
-                    var gap = b.top - lastSafeBottom;
-                    var pad = gap > 0 ? Math.min(GLYPH_PAD, gap * 0.5) : 0;
-                    var sliceEnd = lastSafeBottom + pad;
-                    var nextStart = gap > 0 ? Math.max(sliceEnd, b.top - pad) : b.top;
-                    if (sliceEnd <= curStart) sliceEnd = lastSafeBottom;
-                    slices.push({ start: curStart, end: sliceEnd });
-                    curStart = Math.max(0, nextStart);
+                    var sliceStart = Math.max(0, Math.floor(curStart));
+                    var cutY;
+                    if (b.top > lastSafeBottom) {
+                      // Exact midpoint of whitespace between consecutive lines: zero top or bottom slicing
+                      cutY = Math.round((lastSafeBottom + b.top) * 0.5);
+                    } else {
+                      cutY = Math.floor(b.top);
+                    }
+                    var maxAllowedEnd = sliceStart + pageH;
+                    var sliceEnd = Math.min(maxAllowedEnd, cutY);
+                    if (sliceEnd <= sliceStart) sliceEnd = Math.min(maxAllowedEnd, Math.ceil(lastSafeBottom));
+                    slices.push({ start: sliceStart, end: sliceEnd });
+                    curStart = Math.max(sliceStart + 1, sliceEnd);
                     lastSafeBottom = curStart;
                     hasBandInPage = false;
                   }
 
                   // Handle a single atomic block (e.g. tall image) taller than one page
                   while ((b.bottom + GLYPH_PAD) - curStart > pageH) {
-                    var hardCut = curStart + pageH;
-                    slices.push({ start: curStart, end: hardCut });
+                    var hardStart = Math.max(0, Math.floor(curStart));
+                    var hardCut = hardStart + pageH;
+                    slices.push({ start: hardStart, end: hardCut });
                     curStart = hardCut;
                     lastSafeBottom = curStart;
                     hasBandInPage = false;
@@ -1064,8 +1073,8 @@ object EpubHtmlRenderer {
 
               if (hasBandInPage && lastSafeBottom > curStart + 1) {
                 slices.push({
-                  start: curStart,
-                  end: Math.min(totalH + GLYPH_PAD, lastSafeBottom + GLYPH_PAD)
+                  start: Math.max(0, Math.floor(curStart)),
+                  end: Math.ceil(Math.min(totalH + GLYPH_PAD, lastSafeBottom + GLYPH_PAD))
                 });
               }
 
@@ -1179,11 +1188,13 @@ object EpubHtmlRenderer {
                 return;
               }
               var s = pageSlices[pageIdx];
-              var sliceH = Math.max(1, Math.min(maxPageHeight, Math.ceil(s.end - s.start)));
+              var safeStart = Math.max(0, Math.floor(s.start));
+              var safeEnd = Math.ceil(s.end);
+              var sliceH = Math.max(1, Math.min(maxPageHeight, safeEnd - safeStart));
               winEl.style.visibility = 'visible';
               winEl.style.height = sliceH + 'px';
               winEl.scrollTop = 0;
-              contentEl.style.transform = 'translateY(-' + s.start.toFixed(2) + 'px)';
+              contentEl.style.transform = 'translateY(-' + safeStart + 'px)';
             }
 
             function applyLiveOffset(pageIdx) {
@@ -1377,11 +1388,33 @@ object EpubHtmlRenderer {
             window.biblitecaSetMiniCarousel = function(visible, primaryHex, chapterTitle, pagePercents, topChromePx, bottomChromePx) {
               var overlay = document.getElementById('mini-carousel-overlay');
               if (!overlay) return;
+              if (miniCarouselCloseTimer) {
+                clearTimeout(miniCarouselCloseTimer);
+                miniCarouselCloseTimer = null;
+              }
+              var myToken = ++miniCarouselAnimToken;
               if (!visible || !isPaged || totalPages <= 0) {
+                var wasOpen = miniCarouselOpen;
                 miniCarouselOpen = false;
                 miniCarouselCards = [];
-                overlay.style.display = 'none';
-                overlay.innerHTML = '';
+                if (!wasOpen || isEInk || overlay.style.display === 'none') {
+                  overlay.style.display = 'none';
+                  overlay.innerHTML = '';
+                  overlay.style.opacity = '1';
+                  return;
+                }
+                var existingTrack = document.getElementById('mini-carousel-track');
+                overlay.style.opacity = '0';
+                if (existingTrack) {
+                  existingTrack.style.transition = 'transform 200ms cubic-bezier(0.2, 0, 0, 1)';
+                  existingTrack.style.transform = 'scale(1.18)';
+                }
+                miniCarouselCloseTimer = setTimeout(function() {
+                  if (myToken !== miniCarouselAnimToken) return;
+                  overlay.style.display = 'none';
+                  overlay.innerHTML = '';
+                  overlay.style.opacity = '1';
+                }, 210);
                 return;
               }
 
@@ -1392,25 +1425,26 @@ object EpubHtmlRenderer {
               overlay.style.paddingTop = topInset + 'px';
               overlay.style.paddingBottom = botInset + 'px';
               overlay.style.display = 'flex';
+              overlay.style.opacity = isEInk ? '1' : '0';
 
-              var availH = Math.max(160, fullViewportHeight - topInset - botInset - 28);
-              var availW = Math.max(180, fullViewportWidth - 64);
-              var headerFooterH = 50;
+              var availH = Math.max(160, fullViewportHeight - topInset - botInset - 20);
+              var availW = Math.max(180, fullViewportWidth - 52);
+              var chromeCardH = 34;
               var pageRatio = Math.max(0.45, Math.min(1.4, pageWidth / Math.max(1, maxPageHeight)));
 
-              var targetCardH = Math.min(availH, Math.max(200, Math.round(availH * 0.88)));
-              var innerH = Math.max(110, targetCardH - headerFooterH);
+              var targetCardH = Math.min(availH, Math.max(200, Math.round(availH * 0.90)));
+              var innerH = Math.max(110, targetCardH - chromeCardH);
               var targetCardW = Math.round(innerH * pageRatio);
-              var maxCardW = Math.min(260, Math.round(availW * 0.72));
+              var maxCardW = Math.min(280, Math.round(availW * 0.72));
               if (targetCardW > maxCardW) {
                 targetCardW = maxCardW;
                 innerH = Math.round(targetCardW / pageRatio);
-                targetCardH = innerH + headerFooterH;
+                targetCardH = innerH + chromeCardH;
               }
               if (targetCardW < 140) {
                 targetCardW = 140;
                 innerH = Math.round(targetCardW / pageRatio);
-                targetCardH = Math.min(availH, innerH + headerFooterH);
+                targetCardH = Math.min(availH, innerH + chromeCardH);
               }
               var scale = Math.min(targetCardW / Math.max(1, pageWidth), innerH / Math.max(1, maxPageHeight));
 
@@ -1421,8 +1455,6 @@ object EpubHtmlRenderer {
               track.style.paddingRight = sidePad + 'px';
 
               miniCarouselCards = [];
-              var accentColor = primaryHex || '#6750A4';
-              var titleText = chapterTitle || '';
               var percents = Array.isArray(pagePercents) ? pagePercents : [];
 
               for (var idx = 0; idx < totalPages; idx++) {
@@ -1432,14 +1464,10 @@ object EpubHtmlRenderer {
                   card.className = 'mini-page-card' + (isCur ? ' mini-current' : '');
                   card.style.width = targetCardW + 'px';
                   card.style.height = targetCardH + 'px';
-                  if (isCur) {
-                    card.style.borderColor = accentColor;
-                  }
 
-                  var hdr = document.createElement('div');
-                  hdr.className = 'mini-card-header';
-                  hdr.textContent = titleText;
-                  card.appendChild(hdr);
+                  var topPad = document.createElement('div');
+                  topPad.className = 'mini-card-top-pad';
+                  card.appendChild(topPad);
 
                   var vp = document.createElement('div');
                   vp.className = 'mini-card-viewport';
@@ -1472,8 +1500,8 @@ object EpubHtmlRenderer {
 
                   card.addEventListener('click', function(ev) {
                     ev.stopPropagation();
-                    window.biblitecaSetMiniCarousel(false);
                     window.biblitecaGoToPage(pageIdx);
+                    window.biblitecaSetMiniCarousel(false);
                     if (window.BiblitecaBridge && window.BiblitecaBridge.onMiniCarouselSelectPage) {
                       window.BiblitecaBridge.onMiniCarouselSelectPage(pageIdx);
                     }
@@ -1516,6 +1544,17 @@ object EpubHtmlRenderer {
                 track.scrollLeft = Math.max(0, targetLeft);
               }
               hydrateVisibleMiniCards(track);
+
+              if (!isEInk) {
+                track.style.transition = 'none';
+                track.style.transform = 'scale(1.22)';
+                requestAnimationFrame(function() {
+                  if (myToken !== miniCarouselAnimToken) return;
+                  overlay.style.opacity = '1';
+                  track.style.transition = 'transform 240ms cubic-bezier(0.2, 0, 0, 1)';
+                  track.style.transform = 'scale(1)';
+                });
+              }
             };
 
             // --- Straight Horizontal Slide Page Turn with Vertical Cast Shadow (matches Play Books Slide) ---
@@ -1634,6 +1673,7 @@ object EpubHtmlRenderer {
               slot.style.bottom = '0px';
               slot.style.left = (!isNext && isSpread) ? (stageW - slotW) + 'px' : '0px';
               slot.style.width = slotW + 'px';
+              slot.setAttribute('data-preview-slot', '1');
               slot.style.overflow = 'hidden';
               slot.style.boxSizing = 'border-box';
               slot.style.paddingTop = TOP_PAD + 'px';
@@ -1664,11 +1704,35 @@ object EpubHtmlRenderer {
               for (var i = 0; i < tails.length; i++) {
                 var el = tails[i];
                 uncollapseMediaAncestors(el);
+                var winEl = el.parentElement;
+                if (!winEl) continue;
                 if (el.getAttribute('data-align-tail') === '1') {
-                  var h = Math.ceil(el.scrollHeight || 0);
-                  if (h > maxPageHeight) {
-                    var offset = h - maxPageHeight;
-                    el.style.transform = 'translateY(-' + offset + 'px)';
+                  var slices = computePageSlices(winEl, el, maxPageHeight);
+                  if (slices && slices.length > 0) {
+                    var last = slices[slices.length - 1];
+                    var safeStart = Math.max(0, Math.floor(last.start));
+                    var sliceH = Math.max(1, Math.min(maxPageHeight, Math.floor(last.end - safeStart)));
+                    winEl.style.height = sliceH + 'px';
+                    el.style.transform = 'translateY(-' + safeStart + 'px)';
+                  }
+                } else {
+                  var bands = collectLineBands(winEl, el);
+                  var lastSafeBottom = 0;
+                  var hasBand = false;
+                  for (var bIdx = 0; bIdx < bands.length; bIdx++) {
+                    var b = bands[bIdx];
+                    if ((b.bottom + GLYPH_PAD) <= maxPageHeight) {
+                      lastSafeBottom = Math.max(lastSafeBottom, b.bottom);
+                      hasBand = true;
+                    } else {
+                      if (hasBand && lastSafeBottom > 2) {
+                        var cutY = (b.top > lastSafeBottom)
+                          ? Math.round((lastSafeBottom + b.top) * 0.5)
+                          : Math.floor(b.top);
+                        winEl.style.height = Math.min(maxPageHeight, Math.max(1, cutY)) + 'px';
+                      }
+                      break;
+                    }
                   }
                 }
               }
@@ -1772,6 +1836,7 @@ object EpubHtmlRenderer {
                 currentPage,
                 currentPage
               );
+              if (turnNodes) turnNodes.boundaryPreviewNode = prevNode;
               alignAdjacentPreviewTails(prevNode);
               return true;
             }
@@ -1796,19 +1861,92 @@ object EpubHtmlRenderer {
                 currentPage,
                 currentPage
               );
+              if (turnNodes) turnNodes.boundaryPreviewNode = nextNode;
               alignAdjacentPreviewTails(nextNode);
               return true;
+            }
+
+            function captureBoundaryPreviewSnapshot(previewNode, dir) {
+              if (!previewNode) {
+                return { left: sanitizeSnapshotHtml(buildBlankPageNode(pageWidth).outerHTML), right: '' };
+              }
+              var slot = previewNode.querySelector('[data-preview-slot="1"]');
+              if (!slot) {
+                var blankHtml = sanitizeSnapshotHtml(previewNode.innerHTML || buildBlankPageNode(pageWidth).outerHTML);
+                return { left: blankHtml, right: isSpread ? blankHtml : '' };
+              }
+              if (!isSpread) {
+                return { left: sanitizeSnapshotHtml(previewNode.innerHTML), right: '' };
+              }
+              var clone = slot.cloneNode(true);
+              clone.style.left = '0px';
+              clone.style.width = '100%';
+              var slotHtml = sanitizeSnapshotHtml(clone.outerHTML);
+              var emptyHtml = sanitizeSnapshotHtml(buildBlankPageNode(pageWidth).outerHTML);
+              return dir > 0
+                ? { left: slotHtml, right: emptyHtml }
+                : { left: emptyHtml, right: slotHtml };
+            }
+
+            // Finishes the entire horizontal slide inside the current WebView before loading the adjacent chapter
+            function finishBoundaryTurnAndNavigate(dir, durationMs) {
+              if (!turnNodes) {
+                var fallbackSnap = captureCurrentSpreadSnapshot();
+                if (window.BiblitecaBridge && window.BiblitecaBridge.onChapterBoundaryTurn) {
+                  window.BiblitecaBridge.onChapterBoundaryTurn(dir, fallbackSnap.left, fallbackSnap.right, 1.0, 0.5);
+                }
+                return;
+              }
+              if (turnRafId) {
+                cancelAnimationFrame(turnRafId);
+                turnRafId = 0;
+              }
+              boundaryDragMode = 0;
+              turnActive = false;
+              isAnimating = true;
+              var previewNode = turnNodes.boundaryPreviewNode;
+              var startP = turnProgress;
+              var startTime = performance.now();
+              var dur = Math.max(100, durationMs || 220);
+
+              function tick(now) {
+                var t = Math.min(1, (now - startTime) / dur);
+                var eased = 1 - Math.pow(1 - t, 3);
+                turnProgress = startP + (1 - startP) * eased;
+                renderPaperFold(turnProgress, 0);
+                if (t < 1) {
+                  turnRafId = requestAnimationFrame(tick);
+                } else {
+                  turnRafId = 0;
+                  var settled = captureBoundaryPreviewSnapshot(previewNode, dir);
+                  if (window.BiblitecaBridge && window.BiblitecaBridge.onChapterBoundaryTurn) {
+                    window.BiblitecaBridge.onChapterBoundaryTurn(dir, settled.left, settled.right, 1.0, 0.5);
+                  }
+                }
+              }
+
+              turnRafId = requestAnimationFrame(tick);
             }
 
             // Completes the straight horizontal slide into the newly loaded previous chapter's last page
             function startEntryBackwardTurn(targetLastPage) {
               var overlay = document.getElementById('curl-overlay');
               if (!overlay) return;
+              if (entryStartProgress >= 0.99) {
+                // Outgoing chapter already completed the full slide to p=1.0; reveal once the live page paints.
+                requestAnimationFrame(function() {
+                  requestAnimationFrame(function() {
+                    overlay.style.display = 'none';
+                    overlay.innerHTML = '';
+                  });
+                });
+                return;
+              }
               var underLeftHolder = document.getElementById('entry-under-left');
               var underRightHolder = document.getElementById('entry-under-right');
               var fromLeftHtml = underLeftHolder ? underLeftHolder.innerHTML : '';
               var fromRightHtml = underRightHolder ? underRightHolder.innerHTML : '';
-              if (!fromLeftHtml) {
+              if (!fromLeftHtml && !fromRightHtml) {
                 overlay.style.display = 'none';
                 overlay.innerHTML = '';
                 return;
@@ -1833,11 +1971,21 @@ object EpubHtmlRenderer {
             function startEntryForwardTurn() {
               var overlay = document.getElementById('curl-overlay');
               if (!overlay) return;
+              if (entryStartProgress >= 0.99) {
+                // Outgoing chapter already completed the full slide to p=1.0; reveal once the live page paints.
+                requestAnimationFrame(function() {
+                  requestAnimationFrame(function() {
+                    overlay.style.display = 'none';
+                    overlay.innerHTML = '';
+                  });
+                });
+                return;
+              }
               var underLeftHolder = document.getElementById('entry-under-left');
               var underRightHolder = document.getElementById('entry-under-right');
               var fromLeftHtml = underLeftHolder ? underLeftHolder.innerHTML : '';
               var fromRightHtml = underRightHolder ? underRightHolder.innerHTML : '';
-              if (!fromLeftHtml) {
+              if (!fromLeftHtml && !fromRightHtml) {
                 overlay.style.display = 'none';
                 overlay.innerHTML = '';
                 return;
@@ -1943,9 +2091,15 @@ object EpubHtmlRenderer {
                 return 'turned';
               }
               if (hasNextChapter && !isEInk && window.BiblitecaBridge && window.BiblitecaBridge.onChapterBoundaryTurn) {
-                var snap = captureCurrentSpreadSnapshot();
-                isAnimating = true;
-                window.BiblitecaBridge.onChapterBoundaryTurn(1, snap.left, snap.right, 0, 0.78);
+                if (beginBoundaryForwardDragOverlay(fullViewportHeight * 0.5)) {
+                  turnProgress = 0;
+                  renderPaperFold(0, 0);
+                  finishBoundaryTurnAndNavigate(1, 260);
+                } else {
+                  var snap = captureCurrentSpreadSnapshot();
+                  isAnimating = true;
+                  window.BiblitecaBridge.onChapterBoundaryTurn(1, snap.left, snap.right, 0, 0.78);
+                }
                 return 'boundary_animating';
               }
               return 'boundary';
@@ -1969,9 +2123,15 @@ object EpubHtmlRenderer {
                 return 'turned';
               }
               if (hasPrevChapter && !isEInk && window.BiblitecaBridge && window.BiblitecaBridge.onChapterBoundaryTurn) {
-                var snap = captureCurrentSpreadSnapshot();
-                isAnimating = true;
-                window.BiblitecaBridge.onChapterBoundaryTurn(-1, snap.left, snap.right, 0, 0.78);
+                if (beginBoundaryBackwardDragOverlay(fullViewportHeight * 0.5)) {
+                  turnProgress = 0;
+                  renderPaperFold(0, 0);
+                  finishBoundaryTurnAndNavigate(-1, 260);
+                } else {
+                  var snap = captureCurrentSpreadSnapshot();
+                  isAnimating = true;
+                  window.BiblitecaBridge.onChapterBoundaryTurn(-1, snap.left, snap.right, 0, 0.78);
+                }
                 return 'boundary_animating';
               }
               return 'boundary';
@@ -2230,11 +2390,8 @@ object EpubHtmlRenderer {
                   boundaryDragMode = 0;
                   dragTracking = false;
                   if (commit && window.BiblitecaBridge && window.BiblitecaBridge.onChapterBoundaryTurn) {
-                    var bSnap = captureCurrentSpreadSnapshot();
-                    var yFrac = Math.max(0.05, Math.min(0.95, turnFingerY / Math.max(1, fullViewportHeight)));
-                    turnActive = false;
-                    // Keep #curl-overlay frozen at turnProgress until the adjacent chapter mounts and finishes the fold
-                    window.BiblitecaBridge.onChapterBoundaryTurn(bDir, bSnap.left, bSnap.right, turnProgress, yFrac);
+                    var remMs = Math.max(120, Math.round(250 * (1 - turnProgress)));
+                    finishBoundaryTurnAndNavigate(bDir, remMs);
                   } else {
                     finishTurnAnimation(false, 210);
                   }
@@ -2499,6 +2656,7 @@ object EpubHtmlRenderer {
                 setupPaged(true);
                 setTimeout(function() { if (!isAnimating) setupPaged(true); }, 260);
                 setTimeout(function() { if (!isAnimating) setupPaged(true); }, 850);
+                setTimeout(function() { if (!isAnimating) setupPaged(true); }, 1250);
                 if (initialSearchQuote && !searchQuoteApplied) {
                   searchQuoteApplied = true;
                   window.biblitecaFindAndJump(initialSearchQuote);

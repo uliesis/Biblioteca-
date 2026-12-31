@@ -382,7 +382,7 @@ fun ReaderAppearancePopover(
               horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
               listOf(
-                Triple(ReaderTheme.LIGHT, R.string.reader_theme_light, Color(0xFFFAF7F2) to Color(0xFF1E1D1A)),
+                Triple(ReaderTheme.LIGHT, R.string.reader_theme_light, Color(0xFFFFFFFF) to Color(0xFF1E1D1A)),
                 Triple(ReaderTheme.SEPIA, R.string.reader_theme_sepia, Color(0xFFF3E8D2) to Color(0xFF3A2C1D)),
                 Triple(ReaderTheme.DARK, R.string.reader_theme_dark, Color(0xFF151412) to Color(0xFFE6E0D6)),
               ).forEach { (theme, labelRes, colors) ->

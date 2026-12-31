@@ -21,6 +21,7 @@ import com.example.domain.model.ReaderNavigationMode
 import com.example.domain.model.ReaderSettings
 import com.example.domain.model.ReaderTextAlign
 import com.example.domain.model.ReaderTheme
+import com.example.ui.theme.EInkDeviceDetector
 import java.net.URLDecoder
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
@@ -42,7 +43,9 @@ class PreferencesStore(private val context: Context) {
   }
 
   val eInkMode: Flow<Boolean> =
-    context.biblitecaDataStore.data.map { prefs -> prefs[KEY_EINK_MODE] ?: false }
+    context.biblitecaDataStore.data.map { prefs ->
+      prefs[KEY_EINK_MODE] ?: EInkDeviceDetector.isEInkDevice(context)
+    }
 
   suspend fun setEInkMode(enabled: Boolean) {
     context.biblitecaDataStore.edit { prefs -> prefs[KEY_EINK_MODE] = enabled }

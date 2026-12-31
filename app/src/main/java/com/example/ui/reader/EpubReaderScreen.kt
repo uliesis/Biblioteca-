@@ -289,7 +289,7 @@ fun EpubReaderScreen(
 
   val readerBg =
     when (state.settings.theme) {
-      ReaderTheme.LIGHT -> Color(0xFFFAF7F2)
+      ReaderTheme.LIGHT -> Color(0xFFFFFFFF)
       ReaderTheme.SEPIA -> Color(0xFFF3E8D2)
       ReaderTheme.DARK -> Color(0xFF151412)
     }

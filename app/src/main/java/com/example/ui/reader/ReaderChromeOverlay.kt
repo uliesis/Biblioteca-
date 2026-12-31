@@ -112,8 +112,8 @@ fun ReaderTopChromeBar(
 
   Surface(
     color = chromeBg,
-    tonalElevation = if (eInkMode) 0.dp else 2.dp,
-    shadowElevation = if (eInkMode) 0.dp else 3.dp,
+    tonalElevation = 0.dp,
+    shadowElevation = if (eInkMode) 0.dp else 1.dp,
     modifier = Modifier.fillMaxWidth().testTag("reader_top_bar"),
   ) {
     Column(modifier = Modifier.fillMaxWidth().statusBarsPadding()) {
@@ -412,8 +412,8 @@ fun ReaderBottomScrubberBar(
 
   Surface(
     color = chromeBg,
-    tonalElevation = if (eInkMode) 0.dp else 3.dp,
-    shadowElevation = if (eInkMode) 0.dp else 6.dp,
+    tonalElevation = 0.dp,
+    shadowElevation = if (eInkMode) 0.dp else 2.dp,
     border = if (eInkMode) BorderStroke(1.dp, MaterialTheme.colorScheme.outline) else null,
     modifier = Modifier.fillMaxWidth().testTag("reader_bottom_bar"),
   ) {

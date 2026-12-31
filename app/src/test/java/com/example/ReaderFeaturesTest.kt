@@ -321,7 +321,11 @@ class ReaderFeaturesTest {
 
     // Column-free vertical slicing avoids Android WebView CSS multi-column blank-page bugs
     assertTrue(html.contains("computePageSlices"))
-    assertTrue(html.contains("contentEl.style.transform = 'translateY(-' + s.start.toFixed(2) + 'px)';"))
+    assertTrue(html.contains("contentEl.style.transform = 'translateY(-' + safeStart + 'px)';"))
+    assertTrue(html.contains("var safeStart = Math.max(0, Math.floor(s.start));"))
+    assertTrue(html.contains("var GLYPH_PAD = 4;"))
+    assertTrue(html.contains("cutY = Math.round((lastSafeBottom + b.top) * 0.5);"))
+    assertFalse(html.contains("extraPad"))
     assertFalse(html.contains("column-width"))
     assertFalse(html.contains("columnWidth"))
     assertFalse(html.contains("column-fill"))
@@ -405,10 +409,15 @@ class ReaderFeaturesTest {
       )
     assertTrue(lastPageHtml.contains("var initialPageRequested = -1;"))
     assertTrue(lastPageHtml.contains("var startAtLastPagePending = initialPageRequested < 0;"))
-    // Notch-aware top padding (42 + 10 = 52px) & bottom padding (24 + 8 + 30 = 62px)
+    // Notch-aware top padding (42 + 10 = 52px) & bottom padding (24 + 8 + 34 = 66px)
     assertTrue(lastPageHtml.contains("padding-top: 52px;"))
-    assertTrue(lastPageHtml.contains("padding-bottom: 62px;"))
+    assertTrue(lastPageHtml.contains("padding-bottom: 66px;"))
     assertTrue(lastPageHtml.contains("var baseTop = winEl.getBoundingClientRect().top;"))
+    // Pure white background & clean solid carousel backdrop (no dimmed background text)
+    assertTrue(lastPageHtml.contains("#FFFFFF"))
+    assertTrue(lastPageHtml.contains("#F3F4F6"))
+    assertFalse(lastPageHtml.contains("rgba(0, 0, 0, 0.50)"))
+    assertTrue(lastPageHtml.contains("scale(1.22)"))
   }
 
   @Test
@@ -776,5 +785,124 @@ class ReaderFeaturesTest {
     assertTrue(rendered.contains("uncollapseMediaAncestors(container)"))
     assertTrue(rendered.contains("if (e.cancelable) e.preventDefault();"))
     assertTrue(rendered.contains("parents: parents"))
+  }
+
+  @Test
+  fun `renderChapterHtml completes boundary turn before swap and honors settled progress 1_0`() {
+    val settledTurn =
+      com.example.ui.reader.CrossChapterEntryTurn(
+        direction = 1,
+        fromLeftHtml = "<div data-preview-slot=\"1\"><p>Capítulo 22</p></div>",
+        fromRightHtml = "",
+        startProgress = 1.0f,
+        fingerYFraction = 0.5f,
+      )
+    val rendered =
+      EpubHtmlRenderer.renderChapterHtml(
+        rawXhtml = "<html><body><p>Capítulo 22</p></body></html>",
+        settings = ReaderSettings(navigationMode = ReaderNavigationMode.PAGED),
+        initialAnchor = null,
+        initialScrollY = 0,
+        initialPageIndex = 0,
+        isTwoPageSpread = false,
+        eInkMode = false,
+        hasPrevChapter = true,
+        hasNextChapter = true,
+        entryTurn = settledTurn,
+      )
+    assertTrue(rendered.contains("var entryStartProgress = 1.0;"))
+    assertTrue(rendered.contains("function finishBoundaryTurnAndNavigate("))
+    assertTrue(rendered.contains("function captureBoundaryPreviewSnapshot("))
+    assertTrue(rendered.contains("if (entryStartProgress >= 0.99)"))
+    assertTrue(rendered.contains("collectLineBands(winEl, el)"))
+    assertTrue(rendered.contains("computePageSlices(winEl, el, maxPageHeight)"))
+  }
+
+  @Test
+  fun `EInkDeviceDetector detects known E-Ink hardware and ignores standard phones`() {
+    assertTrue(
+      com.example.ui.theme.EInkDeviceDetector.isEInkDeviceSignature(
+        manufacturer = "Bigme",
+        brand = "Bigme",
+        model = "B7",
+        device = "B7",
+        hardware = "mt8781",
+        product = "Bigme_B7",
+      )
+    )
+    assertTrue(
+      com.example.ui.theme.EInkDeviceDetector.isEInkDeviceSignature(
+        manufacturer = "ONYX",
+        brand = "ONYX",
+        model = "Palma",
+        device = "Palma",
+        hardware = "qcom",
+        product = "BOOX_Palma",
+      )
+    )
+    assertTrue(
+      com.example.ui.theme.EInkDeviceDetector.isEInkDeviceSignature(
+        manufacturer = "Hisense",
+        brand = "Hisense",
+        model = "A9",
+        device = "HLTE556N",
+        hardware = "qcom",
+        product = "a9",
+      )
+    )
+    assertTrue(
+      com.example.ui.theme.EInkDeviceDetector.isEInkDeviceSignature(
+        manufacturer = "PocketBook",
+        brand = "PocketBook",
+        model = "InkPad",
+        device = "inkpad",
+        hardware = "rk3566",
+        product = "inkpad",
+      )
+    )
+    assertTrue(
+      com.example.ui.theme.EInkDeviceDetector.isEInkDeviceSignature(
+        manufacturer = "Generic",
+        brand = "Generic",
+        model = "Reader",
+        device = "reader",
+        hardware = "soc",
+        product = "reader",
+        hasEpdIndicator = true,
+      )
+    )
+    assertFalse(
+      com.example.ui.theme.EInkDeviceDetector.isEInkDeviceSignature(
+        manufacturer = "Google",
+        brand = "google",
+        model = "Pixel 9",
+        device = "tokay",
+        hardware = "tokay",
+        product = "tokay",
+        refreshRateHz = 60f,
+      )
+    )
+    assertFalse(
+      com.example.ui.theme.EInkDeviceDetector.isEInkDeviceSignature(
+        manufacturer = "Samsung",
+        brand = "samsung",
+        model = "SM-S928B",
+        device = "e3q",
+        hardware = "qcom",
+        product = "e3qxxx",
+        refreshRateHz = 120f,
+      )
+    )
+    assertFalse(
+      com.example.ui.theme.EInkDeviceDetector.isEInkDeviceSignature(
+        manufacturer = "Hisense",
+        brand = "Hisense",
+        model = "U965",
+        device = "u965",
+        hardware = "mt6761",
+        product = "u965",
+        refreshRateHz = 60f,
+      )
+    )
   }
 }
