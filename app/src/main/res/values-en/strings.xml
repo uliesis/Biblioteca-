@@ -47,6 +47,7 @@
     <string name="action_retry">Retry</string>
     <string name="action_open_epub">Read EPUB</string>
     <string name="action_continue_reading">Continue reading</string>
+    <string name="action_keep_reading">Keep reading</string>
     <string name="action_settings">Settings</string>
     <string name="action_view_detail">View details</string>
     <string name="action_change_status">Change status</string>
@@ -198,6 +199,7 @@
     <string name="chapters_empty_body">Add chapters manually, paste them from text, fetch them automatically, or link an EPUB file.</string>
     <string name="chapters_save_first">Save the book before managing chapters</string>
     <string name="chapters_epub_linked_badge">EPUB</string>
+    <string name="chapters_current_badge">Current</string>
     <string name="msg_chapter_added">Chapter added</string>
     <string name="msg_chapter_renamed">Chapter renamed</string>
     <string name="msg_chapter_deleted">Chapter deleted</string>
@@ -216,6 +218,7 @@
     <string name="reader_next">Next</string>
     <string name="reader_chapter_progress">Chapter %1$d / %2$d</string>
     <string name="reader_font_family">Font family</string>
+    <string name="reader_font_literata">Literata (Default)</string>
     <string name="reader_font_serif">Serif (Lora)</string>
     <string name="reader_font_literary">Editorial (Merriweather)</string>
     <string name="reader_font_sans">Sans-serif (Inter)</string>
@@ -277,11 +280,16 @@
     <string name="reader_align_left">Left</string>
     <string name="reader_brightness">Screen brightness</string>
     <string name="reader_brightness_auto">Auto</string>
+    <string name="reader_font_short_literata">Literata</string>
     <string name="reader_font_short_original">Original</string>
     <string name="reader_font_short_sans">Sans</string>
     <string name="reader_font_short_lora">Lora</string>
     <string name="reader_font_short_merriweather">Editorial</string>
     <string name="reader_font_short_mono">Mono</string>
+    <string name="reader_image_diagnostics">Image diagnostics</string>
+    <string name="reader_image_diagnostics_title">Page diagnostics</string>
+    <string name="reader_image_diagnostics_copied">Diagnostics copied</string>
+    <string name="reader_image_diagnostics_loading">Collecting page info…</string>
     <string name="reader_decrease">Decrease</string>
     <string name="reader_increase">Increase</string>
     <string name="reader_search_hint">Search across the whole book…</string>

@@ -47,6 +47,7 @@
     <string name="action_retry">Reintentar</string>
     <string name="action_open_epub">Leer EPUB</string>
     <string name="action_continue_reading">Continuar leyendo</string>
+    <string name="action_keep_reading">Seguir leyendo</string>
     <string name="action_settings">Ajustes</string>
     <string name="action_view_detail">Ver detalle</string>
     <string name="action_change_status">Cambiar estado</string>
@@ -198,6 +199,7 @@
     <string name="chapters_empty_body">Agrega capítulos manualmente, pégalos desde texto, búscalos automáticamente o vincula un archivo EPUB.</string>
     <string name="chapters_save_first">Guarda el libro antes de gestionar capítulos</string>
     <string name="chapters_epub_linked_badge">EPUB</string>
+    <string name="chapters_current_badge">Actual</string>
     <string name="msg_chapter_added">Capítulo agregado</string>
     <string name="msg_chapter_renamed">Capítulo renombrado</string>
     <string name="msg_chapter_deleted">Capítulo eliminado</string>
@@ -216,6 +218,7 @@
     <string name="reader_next">Siguiente</string>
     <string name="reader_chapter_progress">Capítulo %1$d / %2$d</string>
     <string name="reader_font_family">Tipo de letra</string>
+    <string name="reader_font_literata">Literata (Predeterminada)</string>
     <string name="reader_font_serif">Serif (Lora)</string>
     <string name="reader_font_literary">Editorial (Merriweather)</string>
     <string name="reader_font_sans">Sans-serif (Inter)</string>
@@ -277,11 +280,16 @@
     <string name="reader_align_left">Izquierda</string>
     <string name="reader_brightness">Brillo de pantalla</string>
     <string name="reader_brightness_auto">Automático</string>
+    <string name="reader_font_short_literata">Literata</string>
     <string name="reader_font_short_original">Original</string>
     <string name="reader_font_short_sans">Sans</string>
     <string name="reader_font_short_lora">Lora</string>
     <string name="reader_font_short_merriweather">Editorial</string>
     <string name="reader_font_short_mono">Mono</string>
+    <string name="reader_image_diagnostics">Diagnóstico de imágenes</string>
+    <string name="reader_image_diagnostics_title">Diagnóstico de esta página</string>
+    <string name="reader_image_diagnostics_copied">Diagnóstico copiado</string>
+    <string name="reader_image_diagnostics_loading">Recopilando información de la página…</string>
     <string name="reader_decrease">Disminuir</string>
     <string name="reader_increase">Aumentar</string>
     <string name="reader_search_hint">Buscar en todo el libro…</string>

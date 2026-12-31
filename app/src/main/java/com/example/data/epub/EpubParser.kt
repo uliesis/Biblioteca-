@@ -491,14 +491,25 @@ class EpubParser {
   companion object {
     internal fun findEntry(zip: ZipFile, path: String): ZipEntry? {
       val norm = normalizeHref(path)
+      if (norm.isBlank()) return null
       zip.getEntry(norm)?.let { return it }
       zip.getEntry(path)?.let { return it }
-      return zip.entries().asSequence().firstOrNull { entry ->
+      val entries = zip.entries().asSequence().toList()
+      entries.firstOrNull { entry ->
         val entryNorm = normalizeHref(entry.name)
         entryNorm.equals(norm, ignoreCase = true) ||
           entryNorm.endsWith("/$norm", ignoreCase = true) ||
           norm.endsWith("/$entryNorm", ignoreCase = true)
+      }?.let { return it }
+
+      val baseName = norm.substringAfterLast('/')
+      if (baseName.isNotBlank()) {
+        return entries.firstOrNull { entry ->
+          !entry.isDirectory &&
+            normalizeHref(entry.name).substringAfterLast('/').equals(baseName, ignoreCase = true)
+        }
       }
+      return null
     }
 
     internal fun readEntryText(zip: ZipFile, entry: ZipEntry): String {
@@ -510,13 +521,22 @@ class EpubParser {
       val decoded =
         runCatching { URLDecoder.decode(raw.replace("+", "%2B"), StandardCharsets.UTF_8.name()) }
           .getOrDefault(raw)
-      return decoded
-        .replace('\\', '/')
-        .substringBefore('#')
-        .substringBefore('?')
-        .trim()
-        .removePrefix("./")
-        .removePrefix("/")
+      val stripped =
+        decoded
+          .replace('\\', '/')
+          .substringBefore('#')
+          .substringBefore('?')
+          .trim()
+          .removePrefix("/")
+      val parts = mutableListOf<String>()
+      for (segment in stripped.split('/')) {
+        when (segment) {
+          "", "." -> Unit
+          ".." -> if (parts.isNotEmpty()) parts.removeAt(parts.lastIndex)
+          else -> parts.add(segment)
+        }
+      }
+      return parts.joinToString("/")
     }
 
     fun splitHrefAndAnchor(rawHref: String, fallbackFragment: String?): Pair<String, String?> {
@@ -561,11 +581,13 @@ class EpubParser {
         "xhtml", "html", "htm" -> "application/xhtml+xml"
         "css" -> "text/css"
         "js" -> "application/javascript"
-        "jpg", "jpeg" -> "image/jpeg"
+        "jpg", "jpeg", "jfif" -> "image/jpeg"
         "png" -> "image/png"
         "gif" -> "image/gif"
-        "svg" -> "image/svg+xml"
+        "svg", "svgz" -> "image/svg+xml"
         "webp" -> "image/webp"
+        "bmp" -> "image/bmp"
+        "avif" -> "image/avif"
         "ttf" -> "font/ttf"
         "otf" -> "font/otf"
         "woff" -> "font/woff"
@@ -574,6 +596,54 @@ class EpubParser {
         else -> "application/octet-stream"
       }
     }
+
+    /**
+     * Detects the actual MIME type of an image from its magic bytes first, falling back to
+     * extension-based [guessMimeType] when headers are ambiguous or text-based (e.g. SVG).
+     */
+    fun sniffImageMimeType(bytes: ByteArray, path: String): String {
+      if (bytes.size >= 8 &&
+        bytes[0] == 0x89.toByte() &&
+        bytes[1] == 0x50.toByte() &&
+        bytes[2] == 0x4E.toByte() &&
+        bytes[3] == 0x47.toByte()
+      ) {
+        return "image/png"
+      }
+      if (bytes.size >= 3 &&
+        bytes[0] == 0xFF.toByte() &&
+        bytes[1] == 0xD8.toByte() &&
+        bytes[2] == 0xFF.toByte()
+      ) {
+        return "image/jpeg"
+      }
+      if (bytes.size >= 6) {
+        val header6 = String(bytes, 0, 6, StandardCharsets.US_ASCII)
+        if (header6 == "GIF87a" || header6 == "GIF89a") return "image/gif"
+      }
+      if (bytes.size >= 12) {
+        val riff = String(bytes, 0, 4, StandardCharsets.US_ASCII)
+        val webp = String(bytes, 8, 4, StandardCharsets.US_ASCII)
+        if (riff == "RIFF" && webp == "WEBP") return "image/webp"
+      }
+      if (bytes.size >= 2 && bytes[0] == 'B'.code.toByte() && bytes[1] == 'M'.code.toByte()) {
+        return "image/bmp"
+      }
+      if (bytes.size >= 12) {
+        val ftyp = String(bytes, 4, 4, StandardCharsets.US_ASCII)
+        val brand = String(bytes, 8, 4, StandardCharsets.US_ASCII).lowercase()
+        if (ftyp == "ftyp" && (brand.startsWith("avif") || brand.startsWith("avis"))) {
+          return "image/avif"
+        }
+      }
+      val headText =
+        runCatching {
+          val len = minOf(bytes.size, 512)
+          String(bytes, 0, len, StandardCharsets.UTF_8).lowercase()
+        }.getOrDefault("")
+      if (headText.contains("<svg")) return "image/svg+xml"
+      return guessMimeType(path)
+    }
   }
 }
 
@@ -581,11 +651,74 @@ class ParsedEpub(
   private val file: File,
   private val epubBook: EpubLibBook?,
   val metadata: EpubBookMetadata,
-) {
+) : java.io.Closeable {
   private val fallbackMap: Map<String, ByteArray> by lazy {
     epubBook?.resources?.all.orEmpty().associate { res ->
       EpubParser.normalizeHref(res.href.orEmpty()) to (res.data ?: ByteArray(0))
     }
+  }
+
+  private val zipLock = Any()
+  private var cachedZip: ZipFile? = null
+  private var cachedIndexedEntries: List<Pair<String, ZipEntry>> = emptyList()
+  private var cachedExactLower: Map<String, ZipEntry> = emptyMap()
+  private var cachedByBaseNameLower: Map<String, ZipEntry> = emptyMap()
+  private var zipInitAttempted = false
+
+  private fun ensureZipLocked(): ZipFile? {
+    if (!zipInitAttempted) {
+      zipInitAttempted = true
+      val zip = runCatching { ZipFile(file) }.getOrNull()
+      if (zip != null) {
+        val entries =
+          zip.entries().asSequence()
+            .filter { !it.isDirectory }
+            .map { entry -> EpubParser.normalizeHref(entry.name) to entry }
+            .toList()
+        val exactLower = HashMap<String, ZipEntry>(entries.size * 2)
+        val byBaseNameLower = HashMap<String, ZipEntry>(entries.size * 2)
+        for ((normName, entry) in entries) {
+          exactLower.putIfAbsent(normName.lowercase(), entry)
+          val base = normName.substringAfterLast('/').lowercase()
+          if (base.isNotBlank()) byBaseNameLower.putIfAbsent(base, entry)
+        }
+        cachedZip = zip
+        cachedIndexedEntries = entries
+        cachedExactLower = exactLower
+        cachedByBaseNameLower = byBaseNameLower
+      }
+    }
+    return cachedZip
+  }
+
+  override fun close() {
+    synchronized(zipLock) {
+      runCatching { cachedZip?.close() }
+      cachedZip = null
+      cachedIndexedEntries = emptyList()
+      cachedExactLower = emptyMap()
+      cachedByBaseNameLower = emptyMap()
+      zipInitAttempted = false
+    }
+  }
+
+  fun listImageEntryNames(limit: Int = 20): Pair<Int, List<String>> {
+    val imageExts = setOf("jpg", "jpeg", "jfif", "png", "gif", "webp", "svg", "svgz", "bmp", "avif")
+    synchronized(zipLock) {
+      val zip = ensureZipLocked()
+      if (zip != null) {
+        val allImgs =
+          cachedIndexedEntries
+            .map { it.second.name }
+            .filter { name ->
+              name.substringAfterLast('.', "").lowercase() in imageExts
+            }
+        return allImgs.size to allImgs.take(limit)
+      }
+    }
+    val fallbackImgs =
+      fallbackMap.keys.filter { it.substringAfterLast('.', "").lowercase() in imageExts }
+    return fallbackImgs.size to fallbackImgs.take(limit)
   }
 
   fun readSpineHtml(spineIndex: Int): String {
@@ -594,26 +727,55 @@ class ParsedEpub(
     return String(bytes, StandardCharsets.UTF_8).removePrefix("\uFEFF")
   }
 
-  fun readResourceBytes(rawHref: String): ByteArray? {
-    val normalized = EpubParser.normalizeHref(rawHref)
+  fun readResourceBytes(rawHref: String): ByteArray? =
+    withResourceSession { lookup -> lookup(rawHref)?.second }
 
-    // Lazy direct ZIP lookup first (memory-efficient for image-heavy EPUBs)
-    val fromZip =
-      runCatching {
-        ZipFile(file).use { zip ->
-          val entry = EpubParser.findEntry(zip, normalized)
-          entry?.let { zip.getInputStream(it).use { stream -> stream.readBytes() } }
+  /**
+   * Reuses the cached EPUB ZIP archive and entry index (synchronized for WebView IO threads)
+   * so resolving many images/CSS assets never reopens the archive repeatedly.
+   */
+  fun <T> withResourceSession(block: (lookup: (String) -> Pair<String, ByteArray>?) -> T): T {
+    val lookup: (String) -> Pair<String, ByteArray>? = { rawHref ->
+      val normalized = EpubParser.normalizeHref(rawHref)
+      if (normalized.isBlank()) {
+        null
+      } else {
+        synchronized(zipLock) {
+          val archive = ensureZipLocked()
+          if (archive != null) {
+            val normLower = normalized.lowercase()
+            val entry =
+              archive.getEntry(normalized)
+                ?: archive.getEntry(rawHref)
+                ?: cachedExactLower[normLower]
+                ?: cachedIndexedEntries.firstOrNull { (entryNorm, _) ->
+                  entryNorm.endsWith("/$normalized", ignoreCase = true) ||
+                    normalized.endsWith("/$entryNorm", ignoreCase = true)
+                }?.second
+                ?: cachedByBaseNameLower[normLower.substringAfterLast('/')]
+            if (entry != null) {
+              val bytes = runCatching { archive.getInputStream(entry).use { it.readBytes() } }.getOrNull()
+              if (bytes != null) entry.name to bytes else null
+            } else {
+              findFallbackResource(normalized)
+            }
+          } else {
+            findFallbackResource(normalized)
+          }
         }
-      }.getOrNull()
-    if (fromZip != null) return fromZip
+      }
+    }
+    return block(lookup)
+  }
 
+  private fun findFallbackResource(normalized: String): Pair<String, ByteArray>? {
     if (epubBook == null) return null
-    fallbackMap[normalized]?.let { return it }
+    fallbackMap[normalized]?.let { return normalized to it }
     return fallbackMap.entries.firstOrNull { (k, _) ->
       k.equals(normalized, ignoreCase = true) ||
         k.endsWith("/$normalized", ignoreCase = true) ||
         normalized.endsWith("/$k", ignoreCase = true)
-    }?.value
+    }?.let { it.key to it.value }
   }
 
   fun findSpineIndexByHref(rawHref: String): Int? {

@@ -1,27 +1,81 @@
 package com.example.ui.reader
 
+import com.example.data.epub.EpubParser
 import com.example.domain.model.ReaderFontFamily
 import com.example.domain.model.ReaderHighlight
 import com.example.domain.model.ReaderNavigationMode
 import com.example.domain.model.ReaderSettings
 import com.example.domain.model.ReaderTextAlign
 import com.example.domain.model.ReaderTheme
+import java.net.URLEncoder
+import java.nio.charset.StandardCharsets
+import java.util.Base64
 import org.jsoup.Jsoup
+import org.jsoup.parser.Parser
+
+/**
+ * Snapshot of the outgoing page(s) used to animate a seamless cross-chapter page turn
+ * (both forward and backward) without any blank frame while the adjacent chapter loads.
+ */
+data class CrossChapterEntryTurn(
+  val direction: Int, // 1 = forward to next chapter, -1 = backward to previous chapter
+  val fromLeftHtml: String,
+  val fromRightHtml: String = "",
+  val startProgress: Float = 0f,
+  val fingerYFraction: Float = 0.78f,
+)
 
 /**
  * Wraps raw EPUB XHTML content with readable CSS, offline bundled fonts, theme colors,
  * column-free vertical line-snapped pagination positioned via sub-pixel `translateY` (zero
  * top/bottom line slicing, zero scrollTop clamping, zero ResizeObserver loops), subtle footer,
  * persistent `<mark>` highlights, live text-selection bridge, full-page preview extraction, and
- * interactive finger-following 3D book-leaf page turns.
+ * interactive finger-following 3D book-leaf page turns (forward & backward across chapters).
  */
 object EpubHtmlRenderer {
   const val VIRTUAL_HOST = "bibliteca-epub.local"
   const val VIRTUAL_FONT_PREFIX = "__bibliteca_fonts__/"
+  const val VIRTUAL_DOC_PREFIX = "__bibliteca_doc__/"
+  const val VIRTUAL_ENTRY_PREFIX = "__bibliteca_entry__/"
+  // Inline small assets for instant zero-latency decode; serve larger artwork via shouldInterceptRequest
+  // so chapter HTML stays lightweight and avoids Chromium loadDataWithBaseURL size ceilings.
+  private const val MAX_INLINE_IMAGE_BYTES = 64 * 1024 // 64 KB
+  private const val MAX_INLINE_CHAPTER_BYTES = 384 * 1024 // 384 KB
+  private val CSS_URL_REGEX = Regex("""url\(\s*(['"]?)([^'")]+)\1\s*\)""", RegexOption.IGNORE_CASE)
+  private val SCRIPT_TAG_REGEX =
+    Regex("""<script\b[^>]*>[\s\S]*?</script>""", RegexOption.IGNORE_CASE)
+  private val SELF_CLOSING_RAWTEXT_REGEX =
+    Regex("""<(title|script|style|textarea)\b([^>]*?)\s*/>""", RegexOption.IGNORE_CASE)
+  private val XML_PI_REGEX = Regex("""^\s*<\?xml[^?]*\?>\s*""", RegexOption.IGNORE_CASE)
+  private val IMAGE_EXTENSIONS =
+    setOf("jpg", "jpeg", "jfif", "png", "gif", "webp", "svg", "svgz", "bmp", "avif")
 
   fun buildBaseUrl(chapterHref: String): String {
     val dir = chapterHref.substringBeforeLast('/', "")
     return if (dir.isBlank()) "https://$VIRTUAL_HOST/" else "https://$VIRTUAL_HOST/$dir/"
+  }
+
+  /**
+   * Builds a genuine HTTPS document URL loaded via `WebView.loadUrl(...)` and served by
+   * `shouldInterceptRequest`, eliminating Chromium's 2 MB `loadDataWithBaseURL` limit while
+   * keeping relative `<link>` stylesheet resolution anchored to [chapterHref].
+   */
+  fun buildDocumentUrl(generation: Int, chapterHref: String): String {
+    val cleanHref = EpubParser.normalizeHref(chapterHref).ifBlank { "chapter.xhtml" }
+    val encodedSegments =
+      cleanHref.split('/').filter { it.isNotEmpty() }.joinToString("/") { seg ->
+        URLEncoder.encode(seg, StandardCharsets.UTF_8.name()).replace("+", "%20")
+      }
+    return "https://$VIRTUAL_HOST/$VIRTUAL_DOC_PREFIX$generation/$encodedSegments"
+  }
+
+  fun buildEntryAssetUrl(entryPath: String): String {
+    val cleanPath = EpubParser.normalizeHref(entryPath)
+    val encodedSegments =
+      cleanPath.split('/').filter { it.isNotEmpty() }.joinToString("/") { seg ->
+        URLEncoder.encode(seg, StandardCharsets.UTF_8.name()).replace("+", "%20")
+      }
+    return "https://$VIRTUAL_HOST/$VIRTUAL_ENTRY_PREFIX$encodedSegments"
   }
 
   fun renderChapterHtml(
@@ -40,6 +94,11 @@ object EpubHtmlRenderer {
     initialSearchQuote: String? = null,
     topSafeInsetDp: Int = 32,
     bottomSafeInsetDp: Int = 16,
+    chapterHref: String = "",
+    resourceResolver: ((String) -> Pair<String, ByteArray>?)? = null,
+    hasPrevChapter: Boolean = false,
+    hasNextChapter: Boolean = false,
+    entryTurn: CrossChapterEntryTurn? = null,
   ): String {
     val (bgColor, textColor, linkColor) =
       when (settings.theme) {
@@ -68,6 +127,16 @@ object EpubHtmlRenderer {
     val fontBaseUrl = "https://$VIRTUAL_HOST/$VIRTUAL_FONT_PREFIX"
     val fontFaceCss =
       when (settings.fontFamily) {
+        ReaderFontFamily.LITERATA ->
+          """
+          @font-face {
+            font-family: "BiblitecaLiterata";
+            src: url("${fontBaseUrl}literata.ttf") format("truetype");
+            font-weight: normal;
+            font-style: normal;
+            font-display: block;
+          }
+          """.trimIndent()
         ReaderFontFamily.SERIF ->
           """
           @font-face {
@@ -113,6 +182,10 @@ object EpubHtmlRenderer {
 
     val (bodyFontRule, elementFontRule) =
       when (settings.fontFamily) {
+        ReaderFontFamily.LITERATA -> {
+          val stack = "\"BiblitecaLiterata\", Georgia, serif"
+          "font-family: $stack !important;" to "font-family: $stack !important;"
+        }
         ReaderFontFamily.SERIF -> {
           val stack = "\"BiblitecaLora\", Georgia, serif"
           "font-family: $stack !important;" to "font-family: $stack !important;"
@@ -158,6 +231,26 @@ object EpubHtmlRenderer {
     val safeFooterMany = escapeJsString(footerPagesLeftPlural)
     val safeFooterLast = escapeJsString(footerLastPageLabel)
     val highlightsJson = serializeHighlightsForJs(highlights)
+    val hasEntryTurn =
+      isPaged &&
+        !eInkMode &&
+        entryTurn != null &&
+        entryTurn.fromLeftHtml.isNotBlank()
+    val entryTurnDir = if (hasEntryTurn && entryTurn!!.direction > 0) 1 else -1
+    val entryStartProgress = entryTurn?.startProgress?.coerceIn(0f, 0.94f) ?: 0f
+    val entryFingerYFrac = entryTurn?.fingerYFraction?.coerceIn(0.05f, 0.95f) ?: 0.78f
+    val safeEntryLeftHtml =
+      if (hasEntryTurn) SCRIPT_TAG_REGEX.replace(entryTurn!!.fromLeftHtml, "") else ""
+    val safeEntryRightHtml =
+      if (hasEntryTurn) SCRIPT_TAG_REGEX.replace(entryTurn!!.fromRightHtml, "") else ""
+    val initialOverlayMarkup =
+      if (!hasEntryTurn) {
+        """<div id="curl-overlay"></div>"""
+      } else if (!effectiveSpread) {
+        """<div id="curl-overlay" style="display:block;background-color:$bgColor;"><div id="entry-under-left" style="position:absolute;inset:0;overflow:hidden;background-color:$bgColor;">$safeEntryLeftHtml</div></div>"""
+      } else {
+        """<div id="curl-overlay" style="display:block;background-color:$bgColor;"><div id="entry-under-left" style="position:absolute;top:0;bottom:0;left:0;width:50%;overflow:hidden;background-color:$bgColor;">$safeEntryLeftHtml</div><div id="entry-under-right" style="position:absolute;top:0;bottom:0;left:50%;width:50%;overflow:hidden;background-color:$bgColor;">$safeEntryRightHtml</div></div>"""
+      }
     val viewportMeta =
       if (isPaged) {
         "width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
@@ -165,11 +258,18 @@ object EpubHtmlRenderer {
         "width=device-width, initial-scale=1.0, maximum-scale=2.0, user-scalable=yes, viewport-fit=cover"
       }
 
-    val parsed = Jsoup.parse(rawXhtml)
+    val cleanedXhtml =
+      rawXhtml
+        .replace(XML_PI_REGEX, "")
+        .replace(SELF_CLOSING_RAWTEXT_REGEX, "<$1$2></$1>")
+    val parsed = Jsoup.parse(cleanedXhtml)
     parsed.select("script").remove()
+    normalizeEpubImages(parsed, chapterHref = chapterHref, resourceResolver = resourceResolver)
     val bodyContent = parsed.body().html()
     val existingHeadLinks =
       parsed.head().select("link[rel=stylesheet]").joinToString("\n") { it.outerHtml() }
+    val existingHeadStyles =
+      parsed.head().select("style").joinToString("\n") { it.outerHtml() }
 
     val layoutCss =
       if (isPaged) {
@@ -239,7 +339,7 @@ object EpubHtmlRenderer {
           user-select: text;
           will-change: transform;
         }
-        #reader-content *, #reader-content-right *, .page-clone-content * {
+        #reader-content *:not(svg):not(svg *), #reader-content-right *:not(svg):not(svg *), .page-clone-content *:not(svg):not(svg *) {
           max-width: 100% !important;
           box-sizing: border-box !important;
           page-break-before: auto !important;
@@ -317,64 +417,150 @@ object EpubHtmlRenderer {
           position: absolute;
           top: 0;
           bottom: 0;
+          left: 0;
+          right: 0;
           overflow: hidden;
         }
         .fold-layer {
           position: absolute;
           inset: 0;
           overflow: hidden;
-          will-change: clip-path, transform;
+          background-color: $bgColor;
         }
-        .fold-flap-shadow-host {
-          position: absolute;
-          inset: 0;
-          pointer-events: none;
-          filter: drop-shadow(0px 6px 14px rgba(0, 0, 0, 0.28));
-          -webkit-filter: drop-shadow(0px 6px 14px rgba(0, 0, 0, 0.28));
-        }
-        .fold-back-sheet {
+        .slide-sheet {
           position: absolute;
           top: 0;
           left: 0;
           width: 100%;
           height: 100%;
-          overflow: hidden;
-          background-color: $leafBackPaperColor;
-          transform-origin: 0 0;
-          -webkit-transform-origin: 0 0;
-          will-change: transform, clip-path;
+          overflow: visible;
+          background-color: $bgColor;
+          will-change: transform;
         }
-        .sheet-mirror-inner {
+        .slide-sheet-inner {
+          position: relative;
           width: 100%;
           height: 100%;
           overflow: hidden;
-          opacity: 0.24;
+          background-color: $bgColor;
         }
-        .fold-under-shadow {
+        .slide-edge-shadow {
           position: absolute;
+          top: 0;
+          bottom: 0;
+          right: -32px;
+          width: 32px;
           pointer-events: none;
-          transform-origin: 0 50%;
-          -webkit-transform-origin: 0 50%;
           background: linear-gradient(
             to right,
-            $shadowEdgeColor 0%,
-            rgba(0, 0, 0, 0.16) 28%,
-            rgba(0, 0, 0, 0.05) 62%,
+            rgba(0, 0, 0, 0.24) 0%,
+            rgba(0, 0, 0, 0.11) 28%,
+            rgba(0, 0, 0, 0.03) 65%,
             rgba(0, 0, 0, 0) 100%
           );
         }
-        .fold-back-sheen {
+        #mini-carousel-overlay {
+          display: none;
+          position: fixed;
+          inset: 0;
+          z-index: 40;
+          background: ${if (eInkMode) bgColor else "rgba(0, 0, 0, 0.50)"};
+          box-sizing: border-box;
+          align-items: center;
+          justify-content: center;
+          touch-action: pan-x;
+          -webkit-user-select: none;
+          user-select: none;
+        }
+        #mini-carousel-track {
+          display: flex;
+          flex-direction: row;
+          align-items: center;
+          gap: 16px;
+          width: 100%;
+          overflow-x: auto;
+          overflow-y: hidden;
+          scroll-snap-type: x mandatory;
+          -webkit-overflow-scrolling: touch;
+          box-sizing: border-box;
+          padding: 12px 36px;
+          scrollbar-width: none;
+        }
+        #mini-carousel-track::-webkit-scrollbar {
+          display: none;
+        }
+        .mini-page-card {
+          flex: 0 0 auto;
+          scroll-snap-align: center;
+          background-color: $bgColor;
+          border-radius: 10px;
+          box-sizing: border-box;
+          display: flex;
+          flex-direction: column;
+          overflow: hidden;
+          border: 1.5px solid rgba(128, 128, 128, 0.30);
+          box-shadow: ${if (eInkMode) "none" else "0 6px 20px rgba(0, 0, 0, 0.30)"};
+          cursor: pointer;
+          position: relative;
+        }
+        .mini-page-card.mini-current {
+          border-width: 2.5px;
+          box-shadow: ${if (eInkMode) "none" else "0 10px 28px rgba(0, 0, 0, 0.42)"};
+        }
+        .mini-card-header {
+          flex: 0 0 auto;
+          padding: 8px 12px 4px 12px;
+          font-size: 9px !important;
+          line-height: 1.2 !important;
+          color: $textColor !important;
+          opacity: 0.56;
+          white-space: nowrap;
+          overflow: hidden;
+          text-overflow: ellipsis;
+          font-family: system-ui, -apple-system, sans-serif !important;
+        }
+        .mini-card-viewport {
+          flex: 1 1 auto;
+          position: relative;
+          overflow: hidden;
+          width: 100%;
+          background-color: $bgColor;
+        }
+        .mini-card-scale-wrap {
           position: absolute;
+          top: 0;
+          left: 0;
+          transform-origin: 0 0;
+          -webkit-transform-origin: 0 0;
           pointer-events: none;
-          transform-origin: 0 50%;
-          -webkit-transform-origin: 0 50%;
-          background: linear-gradient(
-            to right,
-            rgba(0, 0, 0, 0.22) 0%,
-            rgba(255, 255, 255, 0.30) 16%,
-            rgba(255, 255, 255, 0.06) 44%,
-            rgba(0, 0, 0, 0.04) 100%
-          );
+        }
+        .mini-card-footer {
+          flex: 0 0 auto;
+          padding: 5px 12px 8px 12px;
+          display: flex;
+          justify-content: space-between;
+          align-items: center;
+          gap: 8px;
+          font-size: 9px !important;
+          line-height: 1.2 !important;
+          color: $textColor !important;
+          opacity: 0.68;
+          font-family: system-ui, -apple-system, sans-serif !important;
+        }
+        .mini-card-footer span {
+          font-size: 9px !important;
+          line-height: 1.2 !important;
+          color: $textColor !important;
+          font-family: system-ui, -apple-system, sans-serif !important;
+        }
+        .mini-card-footer-left {
+          overflow: hidden;
+          text-overflow: ellipsis;
+          white-space: nowrap;
+        }
+        .mini-card-footer-right {
+          flex-shrink: 0;
+          font-weight: 600;
         }
         ${if (eInkMode) "#curl-overlay, .fold-layer, .fold-back-sheet { transition: none !important; }" else ""}
         """.trimIndent()
@@ -406,6 +592,7 @@ object EpubHtmlRenderer {
         <meta charset="utf-8" />
         <meta name="viewport" content="$viewportMeta" />
         $existingHeadLinks
+        $existingHeadStyles
         <style>
           $fontFaceCss
           $layoutCss
@@ -449,12 +636,43 @@ object EpubHtmlRenderer {
             border-radius: 3px;
             padding: 1px 2px;
           }
-          img, svg, figure {
+          #reader-content img, #reader-content-right img, .page-clone-content img, #curl-overlay img, #mini-carousel-overlay img {
             max-width: 100% !important;
-            max-height: 68vh !important;
+            max-height: calc(100vh - ${topPadPx + bottomPadPx + 24}px) !important;
+            width: auto !important;
             height: auto !important;
-            display: block;
+            object-fit: contain !important;
+            visibility: visible !important;
+            opacity: 1 !important;
+            position: static !important;
+            transform: none !important;
+          }
+          p > img:only-child, div > img:only-child, figure img, img.epub-svg-img {
+            display: block !important;
+            margin: 10px auto !important;
+          }
+          #reader-content .cover, #reader-content .portada, #reader-content .ilustracion, #reader-content .imagen, #reader-content figure {
+            display: block !important;
+            height: auto !important;
+            overflow: visible !important;
+            visibility: visible !important;
+            opacity: 1 !important;
+            max-width: 100% !important;
+          }
+          #reader-content svg, #reader-content-right svg, .page-clone-content svg {
+            max-width: 100% !important;
+            max-height: calc(100vh - ${topPadPx + bottomPadPx + 24}px) !important;
+            width: 100% !important;
+            height: auto !important;
+            display: block !important;
+            margin: 10px auto !important;
+            visibility: visible !important;
+            opacity: 1 !important;
+          }
+          figure {
+            max-width: 100% !important;
             margin: 12px auto;
+            text-align: center;
           }
           blockquote {
             margin: 1em 1.2em;
@@ -483,13 +701,21 @@ object EpubHtmlRenderer {
             <span id="footer-right"></span>
           </div>
           <div id="spine-crease"></div>
-          <div id="curl-overlay"></div>
+          $initialOverlayMarkup
+          <div id="mini-carousel-overlay"></div>
         </div>
         <script>
           (function() {
             var isPaged = $isPaged;
             var isSpread = $effectiveSpread;
             var isEInk = $eInkMode;
+            var hasPrevChapter = $hasPrevChapter;
+            var hasNextChapter = $hasNextChapter;
+            var entryTurnPending = $hasEntryTurn;
+            var entryTurnDirection = $entryTurnDir;
+            var entryStartProgress = $entryStartProgress;
+            var entryFingerYFrac = $entryFingerYFrac;
+            var boundaryDragMode = 0;
             var TOP_PAD = $topPadPx;
             var BOTTOM_PAD = $bottomPadPx;
             var GLYPH_PAD = 6;
@@ -533,6 +759,8 @@ object EpubHtmlRenderer {
             var turnVelocity = 0;
             var turnNodes = null;
             var turnRafId = 0;
+            var miniCarouselOpen = false;
+            var miniCarouselCards = [];
 
             function reportProgress(scrollY, pageIdx, pagesCount) {
               if (window.BiblitecaBridge) {
@@ -1043,17 +1271,26 @@ object EpubHtmlRenderer {
               if (currentPage + stepPages >= totalPages) {
                 reportChapterEnd();
               }
+
+              if (entryTurnPending) {
+                entryTurnPending = false;
+                if (entryTurnDirection > 0) {
+                  startEntryForwardTurn();
+                } else {
+                  startEntryBackwardTurn(currentPage);
+                }
+              }
             }
 
-            function buildPageClipNode(pageIdx, widthPx, mirrored) {
+            function buildPageClipNode(pageIdx, widthPx, mirrored, noPad, spreadBackFlip) {
               var clip = document.createElement('div');
               clip.style.position = 'relative';
               clip.style.width = widthPx + 'px';
-              clip.style.height = '100%';
+              clip.style.height = noPad ? maxPageHeight + 'px' : '100%';
               clip.style.overflow = 'hidden';
               clip.style.boxSizing = 'border-box';
-              clip.style.paddingTop = TOP_PAD + 'px';
-              clip.style.paddingBottom = BOTTOM_PAD + 'px';
+              clip.style.paddingTop = noPad ? '0px' : (TOP_PAD + 'px');
+              clip.style.paddingBottom = noPad ? '0px' : (BOTTOM_PAD + 'px');
               clip.style.backgroundColor = mirrored ? '$leafBackPaperColor' : '$bgColor';
 
               if (pageIdx < 0 || pageIdx >= pageSlices.length) return clip;
@@ -1076,7 +1313,12 @@ object EpubHtmlRenderer {
               clone.style.transform = 'translateY(-' + s.start.toFixed(2) + 'px)';
               win.appendChild(clone);
 
-              if (mirrored) {
+              if (spreadBackFlip) {
+                var flipWrap = document.createElement('div');
+                flipWrap.className = 'sheet-spread-back-inner';
+                flipWrap.appendChild(win);
+                clip.appendChild(flipWrap);
+              } else if (mirrored) {
                 var mirrorWrap = document.createElement('div');
                 mirrorWrap.className = 'sheet-mirror-inner';
                 mirrorWrap.appendChild(win);
@@ -1087,43 +1329,343 @@ object EpubHtmlRenderer {
               return clip;
             }
 
-            // --- Interactive Play Books–Style Geometric Paper Curl / Diagonal Fold ---
-            // Clips rectangle [0, w] x [0, h] against half-plane: sign * ((x - mx)*nx + (y - my)*ny) <= 0
-            function clipRectHalfPlane(w, h, mx, my, nx, ny, keepNegative) {
-              var poly = [
-                { x: 0, y: 0 },
-                { x: w, y: 0 },
-                { x: w, y: h },
-                { x: 0, y: h }
-              ];
-              var out = [];
-              var sgn = keepNegative ? 1 : -1;
-              for (var i = 0; i < poly.length; i++) {
-                var a = poly[i];
-                var b = poly[(i + 1) % poly.length];
-                var da = sgn * ((a.x - mx) * nx + (a.y - my) * ny);
-                var db = sgn * ((b.x - mx) * nx + (b.y - my) * ny);
-                var aIn = da <= 0.001;
-                var bIn = db <= 0.001;
-                if (aIn) out.push(a);
-                if (aIn !== bIn) {
-                  var t = da / (da - db);
-                  out.push({
-                    x: a.x + (b.x - a.x) * t,
-                    y: a.y + (b.y - a.y) * t
-                  });
-                }
-              }
-              return out;
+            // --- Live Formatted Miniature Page Carousel (uses real cloned DOM pages scaled cleanly) ---
+            function hydrateMiniCard(cardInfo) {
+              if (!cardInfo || cardInfo.hydrated) return;
+              cardInfo.hydrated = true;
+              var wrap = document.createElement('div');
+              wrap.className = 'mini-card-scale-wrap';
+              wrap.style.width = pageWidth + 'px';
+              wrap.style.height = maxPageHeight + 'px';
+              wrap.style.transform = 'scale(' + cardInfo.scale.toFixed(4) + ')';
+              wrap.style.webkitTransform = 'scale(' + cardInfo.scale.toFixed(4) + ')';
+              wrap.appendChild(buildPageClipNode(cardInfo.pageIdx, pageWidth, false, true, false));
+              cardInfo.viewport.innerHTML = '';
+              cardInfo.viewport.appendChild(wrap);
             }
 
-            function polyToCss(poly) {
-              if (!poly || poly.length < 3) return 'polygon(0px 0px, 0px 0px, 0px 0px)';
-              var parts = [];
-              for (var i = 0; i < poly.length; i++) {
-                parts.push(poly[i].x.toFixed(1) + 'px ' + poly[i].y.toFixed(1) + 'px');
+            function recycleMiniCard(cardInfo) {
+              if (!cardInfo || !cardInfo.hydrated) return;
+              cardInfo.hydrated = false;
+              cardInfo.viewport.innerHTML = '';
+            }
+
+            function hydrateVisibleMiniCards(track) {
+              if (!track || !miniCarouselCards.length) return;
+              var viewLeft = track.scrollLeft;
+              var viewRight = viewLeft + track.clientWidth;
+              var margin = Math.max(track.clientWidth, 420);
+              var recycleMargin = Math.max(track.clientWidth * 3, 1400);
+              for (var i = 0; i < miniCarouselCards.length; i++) {
+                var info = miniCarouselCards[i];
+                var elLeft = info.el.offsetLeft;
+                var elRight = elLeft + info.el.offsetWidth;
+                if (elRight >= viewLeft - margin && elLeft <= viewRight + margin) {
+                  hydrateMiniCard(info);
+                } else if (miniCarouselCards.length > 18 && (elRight < viewLeft - recycleMargin || elLeft > viewRight + recycleMargin)) {
+                  recycleMiniCard(info);
+                }
               }
-              return 'polygon(' + parts.join(', ') + ')';
+            }
+
+            window.biblitecaSetMiniCarousel = function(visible, primaryHex, chapterTitle, pagePercents, topChromePx, bottomChromePx) {
+              var overlay = document.getElementById('mini-carousel-overlay');
+              if (!overlay) return;
+              if (!visible || !isPaged || totalPages <= 0) {
+                miniCarouselOpen = false;
+                miniCarouselCards = [];
+                overlay.style.display = 'none';
+                overlay.innerHTML = '';
+                return;
+              }
+
+              miniCarouselOpen = true;
+              overlay.innerHTML = '';
+              var topInset = Math.max(56, Number(topChromePx) || 96);
+              var botInset = Math.max(56, Number(bottomChromePx) || 84);
+              overlay.style.paddingTop = topInset + 'px';
+              overlay.style.paddingBottom = botInset + 'px';
+              overlay.style.display = 'flex';
+
+              var availH = Math.max(160, fullViewportHeight - topInset - botInset - 28);
+              var availW = Math.max(180, fullViewportWidth - 64);
+              var headerFooterH = 50;
+              var pageRatio = Math.max(0.45, Math.min(1.4, pageWidth / Math.max(1, maxPageHeight)));
+
+              var targetCardH = Math.min(availH, Math.max(200, Math.round(availH * 0.88)));
+              var innerH = Math.max(110, targetCardH - headerFooterH);
+              var targetCardW = Math.round(innerH * pageRatio);
+              var maxCardW = Math.min(260, Math.round(availW * 0.72));
+              if (targetCardW > maxCardW) {
+                targetCardW = maxCardW;
+                innerH = Math.round(targetCardW / pageRatio);
+                targetCardH = innerH + headerFooterH;
+              }
+              if (targetCardW < 140) {
+                targetCardW = 140;
+                innerH = Math.round(targetCardW / pageRatio);
+                targetCardH = Math.min(availH, innerH + headerFooterH);
+              }
+              var scale = Math.min(targetCardW / Math.max(1, pageWidth), innerH / Math.max(1, maxPageHeight));
+
+              var track = document.createElement('div');
+              track.id = 'mini-carousel-track';
+              var sidePad = Math.max(20, Math.round((fullViewportWidth - targetCardW) * 0.5));
+              track.style.paddingLeft = sidePad + 'px';
+              track.style.paddingRight = sidePad + 'px';
+
+              miniCarouselCards = [];
+              var accentColor = primaryHex || '#6750A4';
+              var titleText = chapterTitle || '';
+              var percents = Array.isArray(pagePercents) ? pagePercents : [];
+
+              for (var idx = 0; idx < totalPages; idx++) {
+                (function(pageIdx) {
+                  var isCur = (pageIdx === currentPage) || (isSpread && pageIdx === currentPage + 1);
+                  var card = document.createElement('div');
+                  card.className = 'mini-page-card' + (isCur ? ' mini-current' : '');
+                  card.style.width = targetCardW + 'px';
+                  card.style.height = targetCardH + 'px';
+                  if (isCur) {
+                    card.style.borderColor = accentColor;
+                  }
+
+                  var hdr = document.createElement('div');
+                  hdr.className = 'mini-card-header';
+                  hdr.textContent = titleText;
+                  card.appendChild(hdr);
+
+                  var vp = document.createElement('div');
+                  vp.className = 'mini-card-viewport';
+                  card.appendChild(vp);
+
+                  var remaining = Math.max(0, totalPages - (pageIdx + stepPages));
+                  var remText;
+                  if (remaining <= 0) {
+                    remText = FOOTER_LAST;
+                  } else if (remaining === 1) {
+                    remText = FOOTER_ONE;
+                  } else {
+                    remText = FOOTER_MANY
+                      .replace('%1${'$'}d', String(remaining))
+                      .replace('%d', String(remaining));
+                  }
+                  var pctVal = (typeof percents[pageIdx] === 'number') ? percents[pageIdx] : bookPercent;
+
+                  var ftr = document.createElement('div');
+                  ftr.className = 'mini-card-footer';
+                  var fLeft = document.createElement('span');
+                  fLeft.className = 'mini-card-footer-left';
+                  fLeft.textContent = remText;
+                  var fRight = document.createElement('span');
+                  fRight.className = 'mini-card-footer-right';
+                  fRight.textContent = pctVal + '%';
+                  ftr.appendChild(fLeft);
+                  ftr.appendChild(fRight);
+                  card.appendChild(ftr);
+
+                  card.addEventListener('click', function(ev) {
+                    ev.stopPropagation();
+                    window.biblitecaSetMiniCarousel(false);
+                    window.biblitecaGoToPage(pageIdx);
+                    if (window.BiblitecaBridge && window.BiblitecaBridge.onMiniCarouselSelectPage) {
+                      window.BiblitecaBridge.onMiniCarouselSelectPage(pageIdx);
+                    }
+                  });
+
+                  track.appendChild(card);
+                  miniCarouselCards.push({
+                    pageIdx: pageIdx,
+                    el: card,
+                    viewport: vp,
+                    scale: scale,
+                    hydrated: false
+                  });
+                })(idx);
+              }
+
+              overlay.onclick = function(ev) {
+                if (ev.target === overlay || ev.target === track) {
+                  window.biblitecaSetMiniCarousel(false);
+                  if (window.BiblitecaBridge && window.BiblitecaBridge.onMiniCarouselDismiss) {
+                    window.BiblitecaBridge.onMiniCarouselDismiss();
+                  }
+                }
+              };
+
+              var scrollTimerMini = null;
+              track.addEventListener('scroll', function() {
+                if (scrollTimerMini) clearTimeout(scrollTimerMini);
+                scrollTimerMini = setTimeout(function() {
+                  hydrateVisibleMiniCards(track);
+                }, 40);
+              }, { passive: true });
+
+              overlay.appendChild(track);
+
+              var targetIdx = Math.max(0, Math.min(miniCarouselCards.length - 1, currentPage));
+              var targetCard = miniCarouselCards[targetIdx];
+              if (targetCard) {
+                var targetLeft = targetCard.el.offsetLeft - Math.max(0, (track.clientWidth - targetCardW) * 0.5);
+                track.scrollLeft = Math.max(0, targetLeft);
+              }
+              hydrateVisibleMiniCards(track);
+            };
+
+            // --- Straight Horizontal Slide Page Turn with Vertical Cast Shadow (matches Play Books Slide) ---
+            function buildSpreadContentNode(leftPageIdx, stageW) {
+              var wrap = document.createElement('div');
+              wrap.style.position = 'relative';
+              wrap.style.width = stageW + 'px';
+              wrap.style.height = '100%';
+              wrap.style.overflow = 'hidden';
+              wrap.style.backgroundColor = '$bgColor';
+              if (!isSpread) {
+                wrap.appendChild(buildPageClipNode(leftPageIdx, stageW, false, false, false));
+              } else {
+                var leftHalf = document.createElement('div');
+                leftHalf.className = 'static-half';
+                leftHalf.style.left = '0px';
+                leftHalf.style.width = pageWidth + 'px';
+                leftHalf.appendChild(buildPageClipNode(leftPageIdx, pageWidth, false, false, false));
+
+                var rightHalf = document.createElement('div');
+                rightHalf.className = 'static-half';
+                rightHalf.style.left = pageWidth + 'px';
+                rightHalf.style.width = (stageW - pageWidth) + 'px';
+                rightHalf.appendChild(buildPageClipNode(leftPageIdx + 1, pageWidth, false, false, false));
+
+                wrap.appendChild(leftHalf);
+                wrap.appendChild(rightHalf);
+
+                var spineLine = document.createElement('div');
+                spineLine.style.position = 'absolute';
+                spineLine.style.top = '0';
+                spineLine.style.bottom = '0';
+                spineLine.style.left = pageWidth + 'px';
+                spineLine.style.width = isEInk ? '1px' : '28px';
+                spineLine.style.marginLeft = isEInk ? '0px' : '-14px';
+                spineLine.style.pointerEvents = 'none';
+                spineLine.style.zIndex = '5';
+                spineLine.style.background = isEInk
+                  ? 'rgba(0,0,0,0.35)'
+                  : 'linear-gradient(to right, rgba(0,0,0,0) 0%, $spineDarkColor 48%, rgba(0,0,0,0.18) 50%, $spineDarkColor 52%, rgba(0,0,0,0) 100%)';
+                wrap.appendChild(spineLine);
+              }
+              return wrap;
+            }
+
+            function buildSnapshotSpreadNode(leftHtml, rightHtml, stageW) {
+              var wrap = document.createElement('div');
+              wrap.style.position = 'relative';
+              wrap.style.width = stageW + 'px';
+              wrap.style.height = '100%';
+              wrap.style.overflow = 'hidden';
+              wrap.style.backgroundColor = '$bgColor';
+
+              if (!isSpread) {
+                wrap.innerHTML = leftHtml || '';
+              } else {
+                var leftHalf = document.createElement('div');
+                leftHalf.className = 'static-half';
+                leftHalf.style.left = '0px';
+                leftHalf.style.width = pageWidth + 'px';
+                leftHalf.innerHTML = leftHtml || '';
+
+                var rightHalf = document.createElement('div');
+                rightHalf.className = 'static-half';
+                rightHalf.style.left = pageWidth + 'px';
+                rightHalf.style.width = (stageW - pageWidth) + 'px';
+                rightHalf.innerHTML = rightHtml || '';
+
+                wrap.appendChild(leftHalf);
+                wrap.appendChild(rightHalf);
+
+                var spineLine = document.createElement('div');
+                spineLine.style.position = 'absolute';
+                spineLine.style.top = '0';
+                spineLine.style.bottom = '0';
+                spineLine.style.left = pageWidth + 'px';
+                spineLine.style.width = isEInk ? '1px' : '28px';
+                spineLine.style.marginLeft = isEInk ? '0px' : '-14px';
+                spineLine.style.pointerEvents = 'none';
+                spineLine.style.zIndex = '5';
+                spineLine.style.background = isEInk
+                  ? 'rgba(0,0,0,0.35)'
+                  : 'linear-gradient(to right, rgba(0,0,0,0) 0%, $spineDarkColor 48%, rgba(0,0,0,0.18) 50%, $spineDarkColor 52%, rgba(0,0,0,0) 100%)';
+                wrap.appendChild(spineLine);
+              }
+              return wrap;
+            }
+
+            function buildBlankPageNode(widthPx) {
+              var blank = document.createElement('div');
+              blank.style.position = 'relative';
+              blank.style.width = widthPx + 'px';
+              blank.style.height = '100%';
+              blank.style.overflow = 'hidden';
+              blank.style.backgroundColor = '$bgColor';
+              return blank;
+            }
+
+            function sanitizeSnapshotHtml(rawHtml) {
+              if (!rawHtml) return '';
+              if (rawHtml.length <= 900000) return rawHtml;
+              return rawHtml.replace(/src="data:image\/[^"]+"/gi, 'src=""');
+            }
+
+            function captureCurrentSpreadSnapshot() {
+              var leftNode = buildPageClipNode(currentPage, pageWidth, false, false, false);
+              leftNode.style.width = '100%';
+              var leftHtml = sanitizeSnapshotHtml(leftNode.outerHTML);
+              var rightHtml = '';
+              if (isSpread && (currentPage + 1 < pageSlices.length)) {
+                var rightNode = buildPageClipNode(currentPage + 1, pageWidth, false, false, false);
+                rightNode.style.width = '100%';
+                rightHtml = sanitizeSnapshotHtml(rightNode.outerHTML);
+              }
+              return { left: leftHtml, right: rightHtml };
+            }
+
+            function mountSlideShell(overlay, stageW, underNode, sheetNode, forward, fromPage, toPage) {
+              overlay.innerHTML = '';
+              overlay.style.display = 'block';
+              overlay.style.backgroundColor = 'transparent';
+
+              var stage = document.createElement('div');
+              stage.className = 'fold-stage';
+
+              var underLayer = document.createElement('div');
+              underLayer.className = 'fold-layer';
+              underLayer.appendChild(underNode);
+
+              var sheet = document.createElement('div');
+              sheet.className = 'slide-sheet';
+              var sheetInner = document.createElement('div');
+              sheetInner.className = 'slide-sheet-inner';
+              sheetInner.appendChild(sheetNode);
+              sheet.appendChild(sheetInner);
+
+              var edgeShadow = document.createElement('div');
+              edgeShadow.className = 'slide-edge-shadow';
+              if (!isEInk) sheet.appendChild(edgeShadow);
+
+              stage.appendChild(underLayer);
+              stage.appendChild(sheet);
+              overlay.appendChild(stage);
+
+              turnNodes = {
+                overlay: overlay,
+                sheet: sheet,
+                edgeShadow: edgeShadow,
+                stageW: stageW,
+                forward: forward
+              };
+              turnFromPage = fromPage;
+              turnToPage = toPage;
+              turnForward = forward;
+              turnActive = true;
+              isAnimating = true;
             }
 
             function beginTurnOverlay(fromPage, toPage, forward, startY) {
@@ -1133,224 +1675,138 @@ object EpubHtmlRenderer {
                 cancelAnimationFrame(turnRafId);
                 turnRafId = 0;
               }
-              overlay.innerHTML = '';
-              overlay.style.display = 'block';
-
-              var stageW = isSpread ? pageWidth : fullViewportWidth;
-              var stageH = fullViewportHeight;
-              var stageLeft = 0;
-              var fromRightEdge = true; // true = fold peels from right edge toward left spine
-
-              var underLayer = document.createElement('div');
-              underLayer.className = 'fold-layer';
-              var underShadow = document.createElement('div');
-              underShadow.className = 'fold-under-shadow';
-
-              var frontLayer = document.createElement('div');
-              frontLayer.className = 'fold-layer';
-
-              var backHost = document.createElement('div');
-              backHost.className = 'fold-flap-shadow-host';
-              var backSheet = document.createElement('div');
-              backSheet.className = 'fold-back-sheet';
-              var backSheen = document.createElement('div');
-              backSheen.className = 'fold-back-sheen';
-
-              var foldStage = document.createElement('div');
-              foldStage.className = 'fold-stage';
-
-              if (!isSpread) {
-                stageLeft = 0;
-                fromRightEdge = true;
-                var underIdx = forward ? toPage : fromPage;
-                var leafIdx = forward ? fromPage : toPage;
-
-                underLayer.appendChild(buildPageClipNode(underIdx, stageW, false));
-                underLayer.appendChild(underShadow);
-                frontLayer.appendChild(buildPageClipNode(leafIdx, stageW, false));
-                backSheet.appendChild(buildPageClipNode(leafIdx, stageW, true));
-                backSheet.appendChild(backSheen);
-              } else {
-                var staticLeft = document.createElement('div');
-                staticLeft.className = 'static-half';
-                staticLeft.style.left = '0px';
-                staticLeft.style.width = pageWidth + 'px';
-
-                var staticRight = document.createElement('div');
-                staticRight.className = 'static-half';
-                staticRight.style.left = pageWidth + 'px';
-                staticRight.style.width = pageWidth + 'px';
-
-                if (forward) {
-                  staticLeft.appendChild(buildPageClipNode(fromPage, pageWidth, false));
-                  staticRight.appendChild(buildPageClipNode(toPage + 1, pageWidth, false));
-                  overlay.appendChild(staticLeft);
-                  overlay.appendChild(staticRight);
-
-                  stageLeft = pageWidth;
-                  fromRightEdge = true;
-                  underLayer.appendChild(buildPageClipNode(toPage + 1, pageWidth, false));
-                  underLayer.appendChild(underShadow);
-                  frontLayer.appendChild(buildPageClipNode(fromPage + 1, pageWidth, false));
-                  backSheet.appendChild(buildPageClipNode(toPage, pageWidth, false));
-                  backSheet.appendChild(backSheen);
-                } else {
-                  staticLeft.appendChild(buildPageClipNode(toPage, pageWidth, false));
-                  staticRight.appendChild(buildPageClipNode(fromPage + 1, pageWidth, false));
-                  overlay.appendChild(staticLeft);
-                  overlay.appendChild(staticRight);
-
-                  stageLeft = 0;
-                  fromRightEdge = false;
-                  underLayer.appendChild(buildPageClipNode(toPage, pageWidth, false));
-                  underLayer.appendChild(underShadow);
-                  frontLayer.appendChild(buildPageClipNode(fromPage, pageWidth, false));
-                  backSheet.appendChild(buildPageClipNode(toPage + 1, pageWidth, false));
-                  backSheet.appendChild(backSheen);
-                }
-              }
-
-              foldStage.style.left = stageLeft + 'px';
-              foldStage.style.width = stageW + 'px';
-              foldStage.appendChild(underLayer);
-              foldStage.appendChild(frontLayer);
-              backHost.appendChild(backSheet);
-              foldStage.appendChild(backHost);
-              overlay.appendChild(foldStage);
-
-              turnCornerIsTop = (typeof startY === 'number') ? (startY < stageH * 0.42) : false;
-              turnNodes = {
-                overlay: overlay,
-                frontLayer: frontLayer,
-                backSheet: backSheet,
-                underShadow: underShadow,
-                backSheen: backSheen,
-                stageW: stageW,
-                stageH: stageH,
-                fromRightEdge: fromRightEdge
-              };
-              turnFromPage = fromPage;
-              turnToPage = toPage;
-              turnForward = forward;
-              turnActive = true;
-              isAnimating = true;
+              var stageW = fullViewportWidth;
+              var underNode = forward
+                ? buildSpreadContentNode(toPage, stageW)
+                : buildSpreadContentNode(fromPage, stageW);
+              var sheetNode = forward
+                ? buildSpreadContentNode(fromPage, stageW)
+                : buildSpreadContentNode(toPage, stageW);
+              mountSlideShell(overlay, stageW, underNode, sheetNode, forward, fromPage, toPage);
               return true;
             }
 
-            // Renders real diagonal paper curl for progress p in [0..1] and finger Y position
+            // Finger-following straight slide at page 0 when dragging backward into the previous chapter
+            function beginBoundaryBackwardDragOverlay(startY) {
+              var overlay = document.getElementById('curl-overlay');
+              if (!overlay) return false;
+              if (turnRafId) {
+                cancelAnimationFrame(turnRafId);
+                turnRafId = 0;
+              }
+              var stageW = fullViewportWidth;
+              boundaryDragMode = -1;
+              mountSlideShell(
+                overlay,
+                stageW,
+                buildSpreadContentNode(currentPage, stageW),
+                buildBlankPageNode(stageW),
+                false,
+                currentPage,
+                currentPage
+              );
+              return true;
+            }
+
+            // Finger-following straight slide at last page when dragging forward into the next chapter
+            function beginBoundaryForwardDragOverlay(startY) {
+              var overlay = document.getElementById('curl-overlay');
+              if (!overlay) return false;
+              if (turnRafId) {
+                cancelAnimationFrame(turnRafId);
+                turnRafId = 0;
+              }
+              var stageW = fullViewportWidth;
+              boundaryDragMode = 1;
+              mountSlideShell(
+                overlay,
+                stageW,
+                buildBlankPageNode(stageW),
+                buildSpreadContentNode(currentPage, stageW),
+                true,
+                currentPage,
+                currentPage
+              );
+              return true;
+            }
+
+            // Completes the straight horizontal slide into the newly loaded previous chapter's last page
+            function startEntryBackwardTurn(targetLastPage) {
+              var overlay = document.getElementById('curl-overlay');
+              if (!overlay) return;
+              var underLeftHolder = document.getElementById('entry-under-left');
+              var underRightHolder = document.getElementById('entry-under-right');
+              var fromLeftHtml = underLeftHolder ? underLeftHolder.innerHTML : '';
+              var fromRightHtml = underRightHolder ? underRightHolder.innerHTML : '';
+              if (!fromLeftHtml) {
+                overlay.style.display = 'none';
+                overlay.innerHTML = '';
+                return;
+              }
+              var stageW = fullViewportWidth;
+              mountSlideShell(
+                overlay,
+                stageW,
+                buildSnapshotSpreadNode(fromLeftHtml, fromRightHtml, stageW),
+                buildSpreadContentNode(targetLastPage, stageW),
+                false,
+                targetLastPage,
+                targetLastPage
+              );
+              turnProgress = entryStartProgress;
+              renderPaperFold(turnProgress, 0);
+              var remainingMs = Math.max(150, Math.round(300 * (1 - entryStartProgress)));
+              finishTurnAnimation(true, remainingMs);
+            }
+
+            // Completes the straight horizontal slide into the newly loaded next chapter's page 0
+            function startEntryForwardTurn() {
+              var overlay = document.getElementById('curl-overlay');
+              if (!overlay) return;
+              var underLeftHolder = document.getElementById('entry-under-left');
+              var underRightHolder = document.getElementById('entry-under-right');
+              var fromLeftHtml = underLeftHolder ? underLeftHolder.innerHTML : '';
+              var fromRightHtml = underRightHolder ? underRightHolder.innerHTML : '';
+              if (!fromLeftHtml) {
+                overlay.style.display = 'none';
+                overlay.innerHTML = '';
+                return;
+              }
+              var stageW = fullViewportWidth;
+              mountSlideShell(
+                overlay,
+                stageW,
+                buildSpreadContentNode(0, stageW),
+                buildSnapshotSpreadNode(fromLeftHtml, fromRightHtml, stageW),
+                true,
+                0,
+                0
+              );
+              turnProgress = entryStartProgress;
+              renderPaperFold(turnProgress, 0);
+              var remainingMs = Math.max(150, Math.round(300 * (1 - entryStartProgress)));
+              finishTurnAnimation(true, remainingMs);
+            }
+
+            // Renders straight horizontal slide for progress p in [0..1]
             function renderPaperFold(progress, fingerY) {
-              if (!turnNodes) return;
+              if (!turnNodes || !turnNodes.sheet) return;
               var p = Math.max(0, Math.min(1, progress));
               var w = turnNodes.stageW;
-              var h = turnNodes.stageH;
-              // In portrait backward turn, p=0 shows the old page (folded past left), p=1 brings prev page fully flat
-              var curlAmt = (!isSpread && !turnForward) ? (1 - p) : p;
-
-              // Resting edges: 0 = completely flat current leaf, 1 = completely turned away
-              if (curlAmt <= 0.002) {
-                turnNodes.frontLayer.style.clipPath = 'none';
-                turnNodes.frontLayer.style.webkitClipPath = 'none';
-                turnNodes.backSheet.style.display = 'none';
-                turnNodes.underShadow.style.opacity = '0';
-                return;
+              // Forward: current page slides from 0 -> -W; Backward: previous page slides from -W -> 0
+              var tx = turnNodes.forward ? (-p * w) : ((p - 1) * w);
+              var tr = 'translate3d(' + tx.toFixed(1) + 'px, 0px, 0px)';
+              turnNodes.sheet.style.transform = tr;
+              turnNodes.sheet.style.webkitTransform = tr;
+              if (turnNodes.edgeShadow) {
+                var edgeAlpha = Math.sin(p * Math.PI);
+                turnNodes.edgeShadow.style.opacity = String(Math.max(0, Math.min(1, edgeAlpha * 1.15)).toFixed(3));
               }
-              if (curlAmt >= 0.998) {
-                turnNodes.frontLayer.style.clipPath = 'polygon(0px 0px, 0px 0px, 0px 0px)';
-                turnNodes.frontLayer.style.webkitClipPath = 'polygon(0px 0px, 0px 0px, 0px 0px)';
-                turnNodes.backSheet.style.display = 'none';
-                turnNodes.underShadow.style.opacity = '0';
-                return;
-              }
-
-              turnNodes.backSheet.style.display = 'block';
-
-              // Corner C being lifted & target fingertip F
-              var cx = turnNodes.fromRightEdge ? w : 0;
-              var cy = turnCornerIsTop ? 0 : h;
-
-              // Sweep F from corner C across to (-w) (or 2*w for left-to-right spread) so fold line reaches spine cleanly
-              var fx = turnNodes.fromRightEdge
-                ? (w - curlAmt * (2.02 * w))
-                : (curlAmt * (2.02 * w));
-
-              // Natural diagonal curl following finger Y, gently flattening as page crosses spine
-              var flatten = Math.sin(curlAmt * Math.PI);
-              var rawY = (typeof fingerY === 'number' && isFinite(fingerY)) ? fingerY : (turnCornerIsTop ? h * 0.22 : h * 0.78);
-              var clampedOffset = Math.max(-h * 0.34, Math.min(h * 0.34, (rawY - cy) * 0.42));
-              // Ensure subtle realistic paper angle even on purely horizontal drags
-              if (Math.abs(clampedOffset) < 18) {
-                clampedOffset = turnCornerIsTop ? 26 : -26;
-              }
-              var fy = cy + clampedOffset * flatten;
-
-              // Fold line = perpendicular bisector of segment C -> F
-              var dx = cx - fx;
-              var dy = cy - fy;
-              var len = Math.sqrt(dx * dx + dy * dy);
-              if (len < 1) return;
-              var nx = dx / len;
-              var ny = dy / len;
-              var mx = (cx + fx) * 0.5;
-              var my = (cy + fy) * 0.5;
-
-              // Clip front page to unfolded side (L <= 0) and back flap to folded side (L >= 0)
-              var unfoldedPoly = clipRectHalfPlane(w, h, mx, my, nx, ny, true);
-              var foldedPoly = clipRectHalfPlane(w, h, mx, my, nx, ny, false);
-
-              var unfoldedCss = polyToCss(unfoldedPoly);
-              var foldedCss = polyToCss(foldedPoly);
-
-              turnNodes.frontLayer.style.clipPath = unfoldedCss;
-              turnNodes.frontLayer.style.webkitClipPath = unfoldedCss;
-
-              // Exact 2D affine reflection matrix across line (M, N)
-              var a = 1 - 2 * nx * nx;
-              var b = -2 * nx * ny;
-              var c = -2 * nx * ny;
-              var d = 1 - 2 * ny * ny;
-              var dot = mx * nx + my * ny;
-              var tx = 2 * dot * nx;
-              var ty = 2 * dot * ny;
-
-              turnNodes.backSheet.style.clipPath = foldedCss;
-              turnNodes.backSheet.style.webkitClipPath = foldedCss;
-              var mat = 'matrix(' +
-                a.toFixed(4) + ',' + b.toFixed(4) + ',' +
-                c.toFixed(4) + ',' + d.toFixed(4) + ',' +
-                tx.toFixed(2) + ',' + ty.toFixed(2) + ')';
-              turnNodes.backSheet.style.transform = mat;
-              turnNodes.backSheet.style.webkitTransform = mat;
-
-              // Align cast shadow (on next page) & cylindrical paper highlight (on back flap) to the exact fold line
-              var diag = Math.ceil(Math.sqrt(w * w + h * h) * 1.4);
-              var angleDeg = Math.atan2(ny, nx) * (180 / Math.PI);
-              var shadowW = Math.round(Math.max(24, Math.min(72, len * 0.22)));
-              var sheenW = Math.round(Math.max(36, Math.min(110, len * 0.34)));
-
-              var us = turnNodes.underShadow;
-              us.style.left = mx.toFixed(1) + 'px';
-              us.style.top = (my - diag * 0.5).toFixed(1) + 'px';
-              us.style.width = shadowW + 'px';
-              us.style.height = diag + 'px';
-              us.style.transform = 'rotate(' + angleDeg.toFixed(2) + 'deg)';
-              us.style.webkitTransform = 'rotate(' + angleDeg.toFixed(2) + 'deg)';
-              us.style.opacity = String((Math.sin(curlAmt * Math.PI) * 0.92).toFixed(3));
-
-              var bs = turnNodes.backSheen;
-              bs.style.left = mx.toFixed(1) + 'px';
-              bs.style.top = (my - diag * 0.5).toFixed(1) + 'px';
-              bs.style.width = sheenW + 'px';
-              bs.style.height = diag + 'px';
-              bs.style.transform = 'rotate(' + angleDeg.toFixed(2) + 'deg)';
-              bs.style.webkitTransform = 'rotate(' + angleDeg.toFixed(2) + 'deg)';
-              bs.style.opacity = String((0.45 + Math.sin(curlAmt * Math.PI) * 0.45).toFixed(3));
             }
 
             function finishTurnAnimation(commit, durationMs) {
               var startP = turnProgress;
               var targetP = commit ? 1 : 0;
-              var startY = turnFingerY;
-              var endY = turnCornerIsTop ? fullViewportHeight * 0.20 : fullViewportHeight * 0.80;
               var startTime = performance.now();
               var dur = Math.max(120, durationMs || 240);
 
@@ -1358,8 +1814,7 @@ object EpubHtmlRenderer {
                 var t = Math.min(1, (now - startTime) / dur);
                 var eased = 1 - Math.pow(1 - t, 3);
                 turnProgress = startP + (targetP - startP) * eased;
-                var curY = startY + (endY - startY) * eased;
-                renderPaperFold(turnProgress, curY);
+                renderPaperFold(turnProgress, 0);
                 if (t < 1) {
                   turnRafId = requestAnimationFrame(tick);
                 } else {
@@ -1385,20 +1840,18 @@ object EpubHtmlRenderer {
             }
 
             function runAutoTurn(oldPage, newPage, forward) {
-              var autoY = fullViewportHeight * 0.78;
-              if (!beginTurnOverlay(oldPage, newPage, forward, autoY)) {
+              if (!beginTurnOverlay(oldPage, newPage, forward, fullViewportHeight * 0.5)) {
                 currentPage = newPage;
                 applyLiveOffset(currentPage);
                 reportProgress(0, currentPage, totalPages);
                 return;
               }
               turnProgress = 0;
-              turnFingerY = autoY;
-              renderPaperFold(0, autoY);
-              finishTurnAnimation(true, 340);
+              renderPaperFold(0, 0);
+              finishTurnAnimation(true, 290);
             }
 
-            // Return explicit status: 'turned' | 'busy' | 'boundary' (never confuses busy with chapter change!)
+            // Return explicit status: 'turned' | 'busy' | 'boundary' | 'boundary_animating'
             window.biblitecaNextPage = function() {
               if (!isPaged) return 'boundary';
               if (isAnimating) return 'busy';
@@ -1419,6 +1872,12 @@ object EpubHtmlRenderer {
                 }
                 return 'turned';
               }
+              if (hasNextChapter && !isEInk && window.BiblitecaBridge && window.BiblitecaBridge.onChapterBoundaryTurn) {
+                var snap = captureCurrentSpreadSnapshot();
+                isAnimating = true;
+                window.BiblitecaBridge.onChapterBoundaryTurn(1, snap.left, snap.right, 0, 0.78);
+                return 'boundary_animating';
+              }
               return 'boundary';
             };
 
@@ -1438,6 +1897,12 @@ object EpubHtmlRenderer {
                   runAutoTurn(currentPage, prevTarget, false);
                 }
                 return 'turned';
+              }
+              if (hasPrevChapter && !isEInk && window.BiblitecaBridge && window.BiblitecaBridge.onChapterBoundaryTurn) {
+                var snap = captureCurrentSpreadSnapshot();
+                isAnimating = true;
+                window.BiblitecaBridge.onChapterBoundaryTurn(-1, snap.left, snap.right, 0, 0.78);
+                return 'boundary_animating';
               }
               return 'boundary';
             };
@@ -1602,6 +2067,7 @@ object EpubHtmlRenderer {
             var dragTracking = false;
 
             document.addEventListener('touchstart', function(e) {
+              if (miniCarouselOpen) return;
               if (e.touches.length === 1) {
                 isMultiTouch = false;
                 touchStartX = e.touches[0].clientX;
@@ -1619,7 +2085,7 @@ object EpubHtmlRenderer {
             }, { passive: true });
 
             document.addEventListener('touchmove', function(e) {
-              if (!isPaged || isMultiTouch || e.touches.length !== 1) return;
+              if (miniCarouselOpen || !isPaged || isMultiTouch || e.touches.length !== 1) return;
               if (hadSelectionOnStart || hasActiveSelection()) return;
 
               var x = e.touches[0].clientX;
@@ -1634,13 +2100,21 @@ object EpubHtmlRenderer {
                   if (forward) {
                     var nextTarget = currentPage + stepPages;
                     if (nextTarget >= totalPages) {
-                      boundarySwipeDir = 1;
+                      if (hasNextChapter && !isEInk && !isAnimating && window.BiblitecaBridge && window.BiblitecaBridge.onChapterBoundaryTurn) {
+                        beginBoundaryForwardDragOverlay(y);
+                      } else {
+                        boundarySwipeDir = 1;
+                      }
                     } else if (!isEInk && !isAnimating) {
                       beginTurnOverlay(currentPage, nextTarget, true, y);
                     }
                   } else {
                     if (currentPage <= 0) {
-                      boundarySwipeDir = -1;
+                      if (hasPrevChapter && !isEInk && !isAnimating && window.BiblitecaBridge && window.BiblitecaBridge.onChapterBoundaryTurn) {
+                        beginBoundaryBackwardDragOverlay(y);
+                      } else {
+                        boundarySwipeDir = -1;
+                      }
                     } else if (!isEInk && !isAnimating) {
                       var prevTarget = Math.max(0, currentPage - stepPages);
                       beginTurnOverlay(currentPage, prevTarget, false, y);
@@ -1670,6 +2144,7 @@ object EpubHtmlRenderer {
             }, { passive: false });
 
             document.addEventListener('touchend', function(e) {
+              if (miniCarouselOpen) return;
               if (isMultiTouch || e.changedTouches.length !== 1) return;
               var endX = e.changedTouches[0].clientX;
               var endY = e.changedTouches[0].clientY;
@@ -1680,6 +2155,21 @@ object EpubHtmlRenderer {
               if (turnActive) {
                 var fastFlick = turnForward ? (turnVelocity < -0.32) : (turnVelocity > 0.32);
                 var commit = turnProgress > 0.25 || fastFlick;
+                if (boundaryDragMode !== 0) {
+                  var bDir = boundaryDragMode;
+                  boundaryDragMode = 0;
+                  dragTracking = false;
+                  if (commit && window.BiblitecaBridge && window.BiblitecaBridge.onChapterBoundaryTurn) {
+                    var bSnap = captureCurrentSpreadSnapshot();
+                    var yFrac = Math.max(0.05, Math.min(0.95, turnFingerY / Math.max(1, fullViewportHeight)));
+                    turnActive = false;
+                    // Keep #curl-overlay frozen at turnProgress until the adjacent chapter mounts and finishes the fold
+                    window.BiblitecaBridge.onChapterBoundaryTurn(bDir, bSnap.left, bSnap.right, turnProgress, yFrac);
+                  } else {
+                    finishTurnAnimation(false, 210);
+                  }
+                  return;
+                }
                 finishTurnAnimation(commit, 230);
                 dragTracking = false;
                 return;
@@ -1769,11 +2259,92 @@ object EpubHtmlRenderer {
               }, 160);
             });
 
+            function bindImageRelayoutListeners() {
+              if (!isPaged) return;
+              var container = document.getElementById('reader-content');
+              if (!container) return;
+              var imgs = container.querySelectorAll('img');
+              var relayoutTimer = null;
+              function scheduleRelayout() {
+                if (relayoutTimer) clearTimeout(relayoutTimer);
+                relayoutTimer = setTimeout(function() {
+                  if (!isAnimating) setupPaged(true);
+                }, 40);
+              }
+              for (var i = 0; i < imgs.length; i++) {
+                var img = imgs[i];
+                if (!img.complete || img.naturalHeight === 0) {
+                  img.addEventListener('load', scheduleRelayout);
+                  img.addEventListener('error', scheduleRelayout);
+                  if (img.decode) {
+                    img.decode().then(scheduleRelayout, scheduleRelayout);
+                  }
+                }
+              }
+            }
+
+            window.biblitecaGetImageDiagnostics = function() {
+              try {
+                var rc = document.getElementById('reader-content');
+                var imgs = rc ? rc.querySelectorAll('img') : [];
+                var svgs = rc ? rc.querySelectorAll('svg') : [];
+                var links = document.querySelectorAll('link[rel=stylesheet]');
+                var imgList = [];
+                for (var i = 0; i < Math.min(imgs.length, 15); i++) {
+                  var im = imgs[i];
+                  var r = im.getBoundingClientRect();
+                  var cs = window.getComputedStyle(im);
+                  var src = im.getAttribute('src') || '';
+                  if (src.indexOf('data:') === 0) src = src.substring(0, 42) + '…(' + src.length + 'b)';
+                  imgList.push({
+                    src: src,
+                    ok: im.complete,
+                    nat: im.naturalWidth + 'x' + im.naturalHeight,
+                    rect: Math.round(r.width) + 'x' + Math.round(r.height),
+                    css: cs.display + '/' + cs.visibility + '/' + cs.opacity
+                  });
+                }
+                var svgList = [];
+                for (var j = 0; j < Math.min(svgs.length, 10); j++) {
+                  var sv = svgs[j];
+                  var sr = sv.getBoundingClientRect();
+                  var innerImgs = sv.querySelectorAll('image');
+                  var href0 = innerImgs.length ? (innerImgs[0].getAttribute('href') || innerImgs[0].getAttribute('xlink:href') || '') : '';
+                  if (href0.indexOf('data:') === 0) href0 = href0.substring(0, 42) + '…(' + href0.length + 'b)';
+                  svgList.push({
+                    rect: Math.round(sr.width) + 'x' + Math.round(sr.height),
+                    vb: sv.getAttribute('viewBox') || '',
+                    images: innerImgs.length,
+                    href0: href0
+                  });
+                }
+                var linkList = [];
+                for (var k = 0; k < links.length; k++) {
+                  linkList.push(links[k].getAttribute('href') || '');
+                }
+                return JSON.stringify({
+                  url: window.location.href,
+                  scrollH: rc ? Math.ceil(rc.scrollHeight) : 0,
+                  pages: totalPages,
+                  imgCount: imgs.length,
+                  svgCount: svgs.length,
+                  imgs: imgList,
+                  svgs: svgList,
+                  cssLinks: linkList
+                });
+              } catch (e) {
+                return JSON.stringify({ error: String(e) });
+              }
+            };
+
             function initializeReaderLayout() {
               applyAllInitialHighlights();
+              bindImageRelayoutListeners();
               var anchor = '$safeAnchor';
               if (isPaged) {
                 setupPaged(true);
+                setTimeout(function() { if (!isAnimating) setupPaged(true); }, 260);
+                setTimeout(function() { if (!isAnimating) setupPaged(true); }, 850);
                 if (initialSearchQuote && !searchQuoteApplied) {
                   searchQuoteApplied = true;
                   window.biblitecaFindAndJump(initialSearchQuote);
@@ -1820,6 +2391,337 @@ object EpubHtmlRenderer {
       </body>
       </html>
     """.trimIndent()
+  }
+
+  /**
+   * Normalizes EPUB illustration tags so WebView renders every cover/chapter image reliably:
+   * - Converts image-only `<svg>` / `<svg:svg>` wrappers into standard `<img>` elements.
+   * - Mirrors `xlink:href` to `href` on `<image>` elements inside mixed vector SVGs.
+   * - Promotes `<picture><source>`, `<object type="image/...">`, `data-src`, and `srcset` sources.
+   * - Resolves and embeds referenced local EPUB images directly as base64 `data:` URIs when
+   *   [resourceResolver] is supplied (avoiding virtual-host interception, CORS, and encoding bugs).
+   * - Rewrites CSS `url(...)` image references inside `<style>` blocks and inline `style` attributes.
+   */
+  internal fun normalizeEpubImages(
+    doc: org.jsoup.nodes.Document,
+    chapterHref: String = "",
+    resourceResolver: ((String) -> Pair<String, ByteArray>?)? = null,
+  ) {
+    val body = doc.body()
+    val chapterDir = chapterHref.substringBeforeLast('/', "")
+    val vectorTags =
+      setOf("path", "circle", "rect", "ellipse", "line", "polyline", "polygon", "text", "tspan")
+    val dataUriCache = HashMap<String, String?>()
+    var totalInlinedBytes = 0
+
+    fun resolveImageSrc(
+      rawSrc: String,
+      baseDir: String,
+      depth: Int = 0,
+      forceDataUri: Boolean = false,
+    ): String {
+      val cleaned = cleanImageSrc(rawSrc)
+      if (
+        cleaned.isBlank() ||
+          cleaned.startsWith("data:", ignoreCase = true) ||
+          cleaned.startsWith("http://", ignoreCase = true) ||
+          cleaned.startsWith("https://", ignoreCase = true) ||
+          cleaned.startsWith("blob:", ignoreCase = true)
+      ) {
+        return cleaned
+      }
+      if (resourceResolver == null) return cleaned
+
+      val relativeCandidate =
+        EpubParser.normalizeHref(EpubParser.resolveRelativeHref(baseDir, cleaned))
+      val rootCandidate = EpubParser.normalizeHref(cleaned)
+      val cacheKey = "${if (forceDataUri) "data:" else ""}${relativeCandidate.ifBlank { rootCandidate }}"
+      if (dataUriCache.containsKey(cacheKey)) {
+        return dataUriCache[cacheKey] ?: cleaned
+      }
+
+      val resolvedPair =
+        (if (relativeCandidate.isNotBlank()) resourceResolver(relativeCandidate) else null)
+          ?: (if (rootCandidate.isNotBlank() && rootCandidate != relativeCandidate) {
+            resourceResolver(rootCandidate)
+          } else {
+            null
+          })
+          ?: resourceResolver(cleaned)
+
+      if (resolvedPair == null) {
+        dataUriCache[cacheKey] = null
+        return cleaned
+      }
+
+      val (matchedEntryPath, rawBytes) = resolvedPair
+      if (rawBytes.isEmpty()) {
+        dataUriCache[cacheKey] = null
+        return cleaned
+      }
+
+      val mimeType = EpubParser.sniffImageMimeType(rawBytes, matchedEntryPath)
+      val finalBytes =
+        if (mimeType == "image/svg+xml" && depth < 2) {
+          val svgText = String(rawBytes, StandardCharsets.UTF_8).removePrefix("\uFEFF")
+          val svgDir = matchedEntryPath.substringBeforeLast('/', baseDir)
+          // If an external SVG merely wraps a single raster cover/image, return that raster image directly
+          val unwrappedHref = extractSingleRasterImageFromSvg(svgText)
+          if (unwrappedHref != null) {
+            val resolvedRaster = resolveImageSrc(unwrappedHref, svgDir, depth + 1, forceDataUri)
+            dataUriCache[cacheKey] = resolvedRaster
+            return resolvedRaster
+          }
+          val rewrittenSvg =
+            rewriteSvgEmbeddedImages(svgText, svgDir, depth + 1) { subSrc, subDir, subDepth ->
+              // Chromium forbids external fetches inside <img src="*.svg">; inline sub-images as data URIs
+              resolveImageSrc(subSrc, subDir, subDepth, forceDataUri = true)
+            }
+          rewrittenSvg.toByteArray(StandardCharsets.UTF_8)
+        } else {
+          rawBytes
+        }
+
+      val exceedsInlineBudget =
+        if (forceDataUri) {
+          finalBytes.size > 1536 * 1024
+        } else {
+          finalBytes.size > MAX_INLINE_IMAGE_BYTES ||
+            totalInlinedBytes + finalBytes.size > MAX_INLINE_CHAPTER_BYTES
+        }
+      if (exceedsInlineBudget) {
+        val virtualEntryUrl = buildEntryAssetUrl(matchedEntryPath)
+        dataUriCache[cacheKey] = virtualEntryUrl
+        return virtualEntryUrl
+      }
+
+      val b64 = Base64.getEncoder().encodeToString(finalBytes)
+      val dataUri = "data:$mimeType;base64,$b64"
+      if (!forceDataUri) totalInlinedBytes += finalBytes.size
+      dataUriCache[cacheKey] = dataUri
+      return dataUri
+    }
+
+    fun isLikelyImageUrl(raw: String): Boolean {
+      val clean = cleanImageSrc(raw).substringBefore('#').substringBefore('?').lowercase()
+      val ext = clean.substringAfterLast('.', "")
+      return ext in IMAGE_EXTENSIONS
+    }
+
+    fun rewriteCssUrls(css: String): String {
+      if (!css.contains("url(", ignoreCase = true) || resourceResolver == null) return css
+      return CSS_URL_REGEX.replace(css) { match ->
+        val quote = match.groupValues[1]
+        val rawUrl = match.groupValues[2].trim()
+        if (rawUrl.isBlank() || rawUrl.startsWith("data:", ignoreCase = true) || !isLikelyImageUrl(rawUrl)) {
+          match.value
+        } else {
+          val resolved = resolveImageSrc(rawUrl, chapterDir)
+          if (resolved.startsWith("data:")) "url($resolved)" else "url($quote$resolved$quote)"
+        }
+      }
+    }
+
+    // 1. Convert <object type="image/..." data="..."> elements to <img>
+    for (obj in body.select("object").toList()) {
+      val type = obj.attr("type").lowercase()
+      val dataAttr = obj.attr("data").trim()
+      if (dataAttr.isNotBlank() && (type.startsWith("image/") || isLikelyImageUrl(dataAttr))) {
+        val img = doc.createElement("img")
+        img.attr("src", resolveImageSrc(dataAttr, chapterDir))
+        img.addClass("epub-svg-img")
+        val alt = obj.text().trim()
+        if (alt.isNotBlank()) img.attr("alt", alt)
+        obj.replaceWith(img)
+      }
+    }
+
+    // 2. Normalize <picture> so Chromium uses the resolved/inlined <img> instead of a broken <source srcset>
+    for (pic in body.select("picture").toList()) {
+      val img = pic.selectFirst("img")
+      val firstSourceSrc =
+        pic.select("source[srcset]").firstNotNullOfOrNull { srcEl ->
+          pickFirstSrcsetUrl(srcEl.attr("srcset"))
+        }
+      if (img != null) {
+        if (img.attr("src").isBlank() && !firstSourceSrc.isNullOrBlank()) {
+          img.attr("src", firstSourceSrc)
+        }
+        img.removeAttr("srcset")
+        pic.select("source").remove()
+      }
+    }
+
+    // 3. Handle <svg> and namespaced <svg:svg> wrappers
+    val svgElements =
+      body.allElements.filter { el ->
+        el.tagName().substringAfter(':').equals("svg", ignoreCase = true)
+      }.toList()
+    for (svg in svgElements) {
+      if (svg.parent() == null) continue
+      val imageEls =
+        svg.allElements.filter { el ->
+          val local = el.tagName().substringAfter(':').lowercase()
+          local == "image" || local == "img"
+        }
+      val hasTextOrComplexVector =
+        svg.allElements.any { el ->
+          val local = el.tagName().substringAfter(':').lowercase()
+          local == "text" || local == "tspan" || local == "path" || local == "circle" || local == "ellipse"
+        }
+      if (imageEls.size == 1 && !hasTextOrComplexVector) {
+        val imageEl = imageEls.first()
+        val rawSrc = extractImageAttr(imageEl)
+        if (rawSrc.isNotBlank()) {
+          val img = doc.createElement("img")
+          img.attr("src", resolveImageSrc(rawSrc, chapterDir))
+          img.addClass("epub-svg-img")
+          val alt = imageEl.attr("alt").ifBlank { svg.attr("aria-label") }
+          if (alt.isNotBlank()) img.attr("alt", alt)
+          svg.replaceWith(img)
+        }
+      } else {
+        // Strip percentage dimensions on mixed SVGs that also carry a viewBox so height:auto parent doesn't collapse SVG to 0px
+        if (svg.hasAttr("viewBox") || svg.hasAttr("viewbox")) {
+          if (svg.attr("width").trim().endsWith("%")) svg.removeAttr("width")
+          if (svg.attr("height").trim().endsWith("%")) svg.removeAttr("height")
+        }
+        for (imageEl in imageEls) {
+          val rawSrc = extractImageAttr(imageEl)
+          if (rawSrc.isNotBlank()) {
+            val resolved = resolveImageSrc(rawSrc, chapterDir)
+            imageEl.attr("href", resolved)
+            imageEl.attr("xlink:href", resolved)
+          }
+        }
+      }
+    }
+
+    // 4. Convert stray <image> elements outside SVG into <img>
+    val strayImages =
+      body.allElements.filter { el ->
+        val local = el.tagName().substringAfter(':').lowercase()
+        local == "image" &&
+          el.parents().none { p -> p.tagName().substringAfter(':').equals("svg", ignoreCase = true) }
+      }.toList()
+    for (el in strayImages) {
+      val rawSrc = extractImageAttr(el)
+      if (rawSrc.isNotBlank()) {
+        val img = doc.createElement("img")
+        img.attr("src", resolveImageSrc(rawSrc, chapterDir))
+        el.replaceWith(img)
+      }
+    }
+
+    // 5. Normalize and resolve all <img> / prefixed <*:img> elements
+    val imgElements =
+      body.allElements.filter { el ->
+        el.tagName().substringAfter(':').equals("img", ignoreCase = true)
+      }.toList()
+    for (img in imgElements) {
+      if (!img.tagName().equals("img", ignoreCase = true)) {
+        img.tagName("img")
+      }
+      val rawSrc = extractImageAttr(img)
+      if (rawSrc.isNotBlank()) {
+        img.attr("src", resolveImageSrc(rawSrc, chapterDir))
+      }
+      img.removeAttr("srcset")
+      img.removeAttr("loading")
+      // Remove hard pixel/full-height attributes that conflict with responsive max-width/max-height
+      if (img.hasAttr("width") && img.hasAttr("height")) {
+        val wRaw = img.attr("width").trim()
+        val hRaw = img.attr("height").trim()
+        val w = wRaw.trimEnd('p', 'x', '%').toFloatOrNull()
+        val h = hRaw.trimEnd('p', 'x', '%').toFloatOrNull()
+        val isFullPercent = wRaw == "100%" && hRaw == "100%"
+        if (isFullPercent || (w != null && h != null && (w > 260f || h > 260f))) {
+          img.removeAttr("width")
+          img.removeAttr("height")
+        }
+      }
+    }
+
+    // 6. Rewrite url(...) image references inside <style> tags and inline style attributes
+    if (resourceResolver != null) {
+      for (styleTag in doc.select("style")) {
+        val css = styleTag.data()
+        val updated = rewriteCssUrls(css)
+        if (updated != css) styleTag.text(updated)
+      }
+      for (styled in body.select("[style]")) {
+        val styleAttr = styled.attr("style")
+        val updated = rewriteCssUrls(styleAttr)
+        if (updated != styleAttr) styled.attr("style", updated)
+      }
+    }
+  }
+
+  private fun extractSingleRasterImageFromSvg(svgText: String): String? {
+    if (!svgText.contains("image", ignoreCase = true)) return null
+    val complexTags = setOf("text", "tspan", "path", "circle", "ellipse")
+    return runCatching {
+      val svgDoc = Jsoup.parse(svgText, "", Parser.xmlParser())
+      val hasComplexShapes =
+        svgDoc.allElements.any { el -> el.tagName().substringAfter(':').lowercase() in complexTags }
+      if (hasComplexShapes) return@runCatching null
+      val imageEls =
+        svgDoc.allElements.filter { el ->
+          val local = el.tagName().substringAfter(':').lowercase()
+          local == "image" || local == "img"
+        }
+      if (imageEls.size != 1) return@runCatching null
+      extractImageAttr(imageEls.first()).takeIf { it.isNotBlank() }
+    }.getOrNull()
+  }
+
+  private fun rewriteSvgEmbeddedImages(
+    svgText: String,
+    svgDir: String,
+    depth: Int,
+    resolver: (String, String, Int) -> String,
+  ): String {
+    return runCatching {
+      val svgDoc = Jsoup.parse(svgText, "", Parser.xmlParser())
+      for (el in svgDoc.allElements) {
+        val local = el.tagName().substringAfter(':').lowercase()
+        if (local == "svg" && (el.hasAttr("viewBox") || el.hasAttr("viewbox"))) {
+          if (el.attr("width").trim().endsWith("%")) el.removeAttr("width")
+          if (el.attr("height").trim().endsWith("%")) el.removeAttr("height")
+        } else if (local == "image" || local == "img") {
+          val raw = extractImageAttr(el)
+          if (raw.isNotBlank() && !raw.startsWith("data:", ignoreCase = true)) {
+            val resolved = resolver(raw, svgDir, depth)
+            el.attr("href", resolved)
+            el.attr("xlink:href", resolved)
+          }
+        }
+      }
+      svgDoc.outerHtml()
+    }.getOrDefault(svgText)
+  }
+
+  private fun extractImageAttr(el: org.jsoup.nodes.Element): String {
+    val direct =
+      listOf("src", "xlink:href", "href", "data-src", "data-original", "data-lazy-src")
+        .firstNotNullOfOrNull { attr -> el.attr(attr).trim().takeIf { it.isNotBlank() } }
+    if (!direct.isNullOrBlank()) return direct
+    return pickFirstSrcsetUrl(el.attr("srcset")).orEmpty()
+  }
+
+  private fun pickFirstSrcsetUrl(srcset: String): String? {
+    if (srcset.isBlank()) return null
+    val firstEntry = srcset.split(',').firstOrNull()?.trim().orEmpty()
+    return firstEntry.split(Regex("\\s+")).firstOrNull()?.trim()?.takeIf { it.isNotBlank() }
+  }
+
+  private fun cleanImageSrc(raw: String): String {
+    val trimmed = raw.replace("\r", "").replace("\n", "").replace("\t", "").trim().replace('\\', '/')
+    return when {
+      trimmed.startsWith("file:///") -> trimmed.removePrefix("file:///")
+      trimmed.startsWith("file://") -> trimmed.removePrefix("file://")
+      else -> trimmed
+    }
   }
 
   private fun escapeJsString(value: String): String =

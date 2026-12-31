@@ -12,7 +12,10 @@ import android.view.MenuItem
 import android.view.View
 import android.view.WindowManager
 import android.graphics.Rect
+import android.webkit.ConsoleMessage
 import android.webkit.JavascriptInterface
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
@@ -34,7 +37,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.displayCutout
-import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -46,8 +48,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -74,6 +81,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.zIndex
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -99,8 +107,14 @@ import java.io.ByteArrayInputStream
 import java.net.URLDecoder
 import java.nio.charset.StandardCharsets
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ConcurrentLinkedQueue
 import kotlin.math.roundToInt
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
+import org.json.JSONArray
 import org.json.JSONObject
 
 private val BookmarkRibbonRed = Color(0xFFE12226)
@@ -143,9 +157,21 @@ fun EpubReaderScreen(
   var selectionAnchor by remember { mutableStateOf<TextSelectionAnchor?>(null) }
   var noteEditorRequest by remember { mutableStateOf<NoteEditorRequest?>(null) }
   var lookupSheet by remember { mutableStateOf<LookupSheetState?>(null) }
+  var showDiagnosticsDialog by remember { mutableStateOf(false) }
+  var diagnosticsText by remember { mutableStateOf("") }
 
   var webViewRef by remember { mutableStateOf<WebView?>(null) }
   var lastRenderedGen by remember { mutableIntStateOf(-1) }
+  val docCache = remember { ConcurrentHashMap<Int, Pair<String, ByteArray>>() }
+  val webViewEvents = remember { ConcurrentLinkedQueue<String>() }
+  val recordWebViewEvent: (String) -> Unit = remember {
+    { message ->
+      webViewEvents.add(message)
+      while (webViewEvents.size > 30) {
+        webViewEvents.poll()
+      }
+    }
+  }
   var eInkFlashTrigger by remember { mutableIntStateOf(0) }
   var lastObservedSpine by remember { mutableIntStateOf(-1) }
 
@@ -192,10 +218,12 @@ fun EpubReaderScreen(
   val translateTitle = stringResource(R.string.reader_translate_title)
   val shareNoteLabel = stringResource(R.string.highlight_share_note_label)
   val shareChooserTitle = stringResource(R.string.highlight_share_chooser_title)
+  val diagnosticsLoadingMsg = stringResource(R.string.reader_image_diagnostics_loading)
+  val diagnosticsCopiedMsg = stringResource(R.string.reader_image_diagnostics_copied)
 
   val showChrome = chromeVisible || state.error != ReaderError.None
   val showSystemBars =
-    showChrome || showNavigationSheet || showAaPopover || showSearchSheet || lookupSheet != null
+    showChrome || showNavigationSheet || showAaPopover || showSearchSheet || lookupSheet != null || showDiagnosticsDialog
 
   // Back button closes active reader overlays gracefully before leaving the book
   BackHandler(
@@ -441,12 +469,15 @@ fun EpubReaderScreen(
           if (state.currentHtml.isNotEmpty()) {
             EpubWebView(
               html = state.currentHtml,
-              baseUrl = EpubHtmlRenderer.buildBaseUrl(state.currentHref),
+              chapterHref = state.currentHref,
+              readerBgArgb = readerBg.toArgb(),
               generation = state.renderGeneration,
               lastRenderedGen = lastRenderedGen,
+              docCache = docCache,
               onRenderedGen = { lastRenderedGen = it },
               onWebViewReady = { webViewRef = it },
               onInterceptResource = { path -> viewModel.readResourceBytes(path) },
+              onWebViewEvent = recordWebViewEvent,
               onInterceptLink = { href -> viewModel.navigateByHref(href) },
               onPositionChanged = { y, p, total -> viewModel.onPositionChanged(y, p, total) },
               onChapterEnd = {
@@ -457,6 +488,32 @@ fun EpubReaderScreen(
               onChapterBoundarySwipe = { dir ->
                 if (dir > 0) viewModel.goNextChapter()
                 else viewModel.goPreviousChapter(openAtLastPage = true)
+              },
+              onChapterBoundaryTurn = { dir, leftHtml, rightHtml, startP, yFrac ->
+                if (dir < 0) {
+                  viewModel.goPreviousChapter(
+                    openAtLastPage = true,
+                    entryTurn =
+                      CrossChapterEntryTurn(
+                        direction = -1,
+                        fromLeftHtml = leftHtml,
+                        fromRightHtml = rightHtml,
+                        startProgress = startP,
+                        fingerYFraction = yFrac,
+                      ),
+                  )
+                } else {
+                  viewModel.goNextChapter(
+                    entryTurn =
+                      CrossChapterEntryTurn(
+                        direction = 1,
+                        fromLeftHtml = leftHtml,
+                        fromRightHtml = rightHtml,
+                        startProgress = startP,
+                        fingerYFraction = yFrac,
+                      ),
+                  )
+                }
               },
               onTapZone = { zone ->
                 if (selectionAnchor != null) {
@@ -506,15 +563,29 @@ fun EpubReaderScreen(
               onPagePreviewsReady = { json ->
                 viewModel.onPagePreviewsReady(json)
               },
+              onMiniCarouselSelectPage = {
+                chromeVisible = false
+              },
+              onMiniCarouselDismiss = {
+                chromeVisible = false
+              },
               modifier = Modifier.fillMaxSize(),
             )
 
-            // Bookmark ribbons & corner touch zones (hidden when chrome carousel is open)
+            // Bookmark ribbons & corner touch zones anchored directly to physical screen corners
             if (!showChrome) {
-              Box(modifier = Modifier.fillMaxSize().displayCutoutPadding()) {
+              val cutoutLeftDp =
+                with(density) { WindowInsets.displayCutout.getLeft(this, androidx.compose.ui.unit.LayoutDirection.Ltr).toDp().value.roundToInt() }
+              val cutoutRightDp =
+                with(density) { WindowInsets.displayCutout.getRight(this, androidx.compose.ui.unit.LayoutDirection.Ltr).toDp().value.roundToInt() }
+              val ribbonTopClearanceDp = maxOf(cutoutTopDp, statusTopDp, stableTopInsetDp.takeIf { !isLandscape } ?: 0, 12)
+              Box(modifier = Modifier.fillMaxSize().zIndex(10f)) {
                 BookmarkOverlayZones(
                   state = state,
                   pageAreaHeight = pageAreaHeight,
+                  topClearanceDp = ribbonTopClearanceDp,
+                  leftCutoutDp = cutoutLeftDp,
+                  rightCutoutDp = cutoutRightDp,
                   onToggleSide = { side ->
                     viewModel.toggleBookmark(side) { added ->
                       scope.launch {
@@ -623,41 +694,51 @@ fun EpubReaderScreen(
       }
     }
 
-    // Play Books–style Center Mini-Page Carousel when chrome is visible in paged mode
+    // Play Books–style Center Mini-Page Carousel rendered live with authentic EPUB HTML formatting inside WebView
     val showMiniCarousel =
       showChrome &&
         !showAaPopover &&
         state.error == ReaderError.None &&
         state.settings.navigationMode == ReaderNavigationMode.PAGED &&
         state.totalPagesInChapter > 0
-    if (eInkMode) {
+    val primaryColorHex =
+      String.format(
+        Locale.US,
+        "#%06X",
+        0xFFFFFF and androidx.compose.material3.MaterialTheme.colorScheme.primary.toArgb(),
+      )
+    val miniChapterTitle = state.currentChapterTitle.ifBlank { state.book?.title.orEmpty() }
+    val topChromeCssPx = maxOf(stableTopInsetDp, 24) + 68
+    val bottomChromeCssPx = maxOf(stableBottomInsetDp, 12) + 74
+
+    LaunchedEffect(
+      showMiniCarousel,
+      state.currentPageIndex,
+      state.totalPagesInChapter,
+      state.displayProgressPercent,
+      state.renderGeneration,
+      miniChapterTitle,
+      primaryColorHex,
+      topChromeCssPx,
+      bottomChromeCssPx,
+      webViewRef,
+    ) {
+      val wv = webViewRef ?: return@LaunchedEffect
       if (showMiniCarousel) {
-        ReaderMiniPageCarousel(
-          state = state,
-          pageBg = readerBg,
-          pageFg = readerFg,
-          onSelectPage = { pageIdx ->
-            chromeVisible = false
-            webViewRef?.evaluateJavascript("window.biblitecaGoToPage($pageIdx)", null)
-          },
-          onDismissBackdrop = { chromeVisible = false },
+        val percents = JSONArray()
+        for (i in 0 until state.totalPagesInChapter.coerceAtLeast(1)) {
+          percents.put(state.bookPercentForChapterPage(i))
+        }
+        val jsPrimary = JSONObject.quote(primaryColorHex)
+        val jsTitle = JSONObject.quote(miniChapterTitle)
+        wv.evaluateJavascript(
+          "if(window.biblitecaSetMiniCarousel){window.biblitecaSetMiniCarousel(true,$jsPrimary,$jsTitle,$percents,$topChromeCssPx,$bottomChromeCssPx);}",
+          null,
         )
-      }
-    } else {
-      AnimatedVisibility(
-        visible = showMiniCarousel,
-        enter = fadeIn(),
-        exit = fadeOut(),
-      ) {
-        ReaderMiniPageCarousel(
-          state = state,
-          pageBg = readerBg,
-          pageFg = readerFg,
-          onSelectPage = { pageIdx ->
-            chromeVisible = false
-            webViewRef?.evaluateJavascript("window.biblitecaGoToPage($pageIdx)", null)
-          },
-          onDismissBackdrop = { chromeVisible = false },
+      } else {
+        wv.evaluateJavascript(
+          "if(window.biblitecaSetMiniCarousel){window.biblitecaSetMiniCarousel(false);}",
+          null,
         )
       }
     }
@@ -682,6 +763,42 @@ fun EpubReaderScreen(
           showNavigationSheet = true
         },
         onToggleChapterDone = { viewModel.toggleCurrentChapterDone() },
+        onOpenDiagnostics = {
+          showAaPopover = false
+          val summary = viewModel.getEpubImageDiagnosticsSummary()
+          diagnosticsText = "$summary\n\n$diagnosticsLoadingMsg"
+          showDiagnosticsDialog = true
+          val wv = webViewRef
+          if (wv != null) {
+            wv.evaluateJavascript(
+              "(function(){try{return window.biblitecaGetImageDiagnostics ? window.biblitecaGetImageDiagnostics() : '{}';}catch(e){return JSON.stringify({error:String(e)});}})()",
+            ) { raw ->
+              val decodedJson =
+                runCatching {
+                  val unwrapped = JSONArray("[$raw]").optString(0, "{}")
+                  JSONObject(unwrapped).toString(2)
+                }.getOrElse { raw ?: "{}" }
+              val eventsBlock =
+                if (webViewEvents.isEmpty()) "none"
+                else webViewEvents.joinToString(separator = "\n") { "  - $it" }
+              diagnosticsText =
+                buildString {
+                  appendLine(summary)
+                  appendLine()
+                  appendLine("=== DOM / Images ===")
+                  appendLine(decodedJson)
+                  appendLine()
+                  appendLine("=== WebView Events ===")
+                  appendLine(eventsBlock)
+                }.trimEnd()
+            }
+          } else {
+            val eventsBlock =
+              if (webViewEvents.isEmpty()) "none"
+              else webViewEvents.joinToString(separator = "\n") { "  - $it" }
+            diagnosticsText = "$summary\n\n=== WebView Events ===\n$eventsBlock"
+          }
+        },
       )
     }
 
@@ -954,14 +1071,62 @@ fun EpubReaderScreen(
       onDismiss = { lookupSheet = null },
     )
   }
+
+  if (showDiagnosticsDialog) {
+    AlertDialog(
+      onDismissRequest = { showDiagnosticsDialog = false },
+      title = { Text(stringResource(R.string.reader_image_diagnostics_title)) },
+      text = {
+        Box(
+          modifier =
+            Modifier.fillMaxWidth()
+              .height(360.dp)
+              .verticalScroll(rememberScrollState()),
+        ) {
+          Text(
+            text = diagnosticsText,
+            fontFamily = FontFamily.Monospace,
+            fontSize = 11.sp,
+            lineHeight = 15.sp,
+            modifier = Modifier.testTag("reader_diagnostics_text"),
+          )
+        }
+      },
+      confirmButton = {
+        TextButton(
+          onClick = {
+            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+            cm?.setPrimaryClip(ClipData.newPlainText("Biblioteca Diagnostics", diagnosticsText))
+            scope.launch { snackbarHostState.showSnackbar(diagnosticsCopiedMsg) }
+          },
+          modifier = Modifier.testTag("reader_diagnostics_copy_button"),
+        ) {
+          Text(stringResource(R.string.reader_action_copy))
+        }
+      },
+      dismissButton = {
+        TextButton(
+          onClick = { showDiagnosticsDialog = false },
+          modifier = Modifier.testTag("reader_diagnostics_close_button"),
+        ) {
+          Text(stringResource(R.string.action_close))
+        }
+      },
+    )
+  }
 }
 
 @Composable
 private fun androidx.compose.foundation.layout.BoxScope.BookmarkOverlayZones(
   state: EpubReaderUiState,
   pageAreaHeight: Dp,
+  topClearanceDp: Int,
+  leftCutoutDp: Int,
+  rightCutoutDp: Int,
   onToggleSide: (BookmarkSide) -> Unit,
 ) {
+  val cornerHeight = (topClearanceDp + 64).coerceIn(72, 140).dp
+
   if (state.isTwoPageSpreadActive) {
     val leftDesc = stringResource(R.string.cd_bookmark_corner_left)
     val rightDesc = stringResource(R.string.cd_bookmark_corner_right)
@@ -989,7 +1154,8 @@ private fun androidx.compose.foundation.layout.BoxScope.BookmarkOverlayZones(
     Box(
       modifier =
         Modifier.align(Alignment.TopStart)
-          .size(64.dp)
+          .width((96 + leftCutoutDp).dp)
+          .height(cornerHeight)
           .semantics { contentDescription = leftDesc }
           .clickable(
             interactionSource = remember { MutableInteractionSource() },
@@ -1003,7 +1169,8 @@ private fun androidx.compose.foundation.layout.BoxScope.BookmarkOverlayZones(
       Box(
         modifier =
           Modifier.align(Alignment.TopEnd)
-            .size(64.dp)
+            .width((96 + rightCutoutDp).dp)
+            .height(cornerHeight)
             .semantics { contentDescription = rightDesc }
             .clickable(
               interactionSource = remember { MutableInteractionSource() },
@@ -1015,21 +1182,23 @@ private fun androidx.compose.foundation.layout.BoxScope.BookmarkOverlayZones(
     }
   } else {
     val singleDesc = stringResource(R.string.cd_bookmark_corner)
+    val singleRibbonHeight = (topClearanceDp + 44).coerceIn(52, 110).dp
 
     AnimatedBookmarkRibbon(
       visible = state.isSingleBookmarkActive,
       ribbonWidth = 22.dp,
-      ribbonHeight = 46.dp,
+      ribbonHeight = singleRibbonHeight,
       modifier =
         Modifier.align(Alignment.TopEnd)
-          .padding(end = 18.dp)
+          .padding(end = (18 + rightCutoutDp).dp)
           .testTag("reader_ribbon_single"),
     )
 
     Box(
       modifier =
         Modifier.align(Alignment.TopEnd)
-          .size(60.dp)
+          .width((96 + rightCutoutDp).dp)
+          .height(cornerHeight)
           .semantics { contentDescription = singleDesc }
           .clickable(
             interactionSource = remember { MutableInteractionSource() },
@@ -1188,45 +1357,58 @@ private class ReaderWebView(context: Context) : WebView(context) {
 @Composable
 private fun EpubWebView(
   html: String,
-  baseUrl: String,
+  chapterHref: String,
+  readerBgArgb: Int,
   generation: Int,
   lastRenderedGen: Int,
+  docCache: ConcurrentHashMap<Int, Pair<String, ByteArray>>,
   onRenderedGen: (Int) -> Unit,
   onWebViewReady: (WebView) -> Unit,
   onInterceptResource: (String) -> ByteArray?,
+  onWebViewEvent: (String) -> Unit,
   onInterceptLink: (String) -> Boolean,
   onPositionChanged: (Int, Int, Int) -> Unit,
   onChapterEnd: () -> Unit,
   onChapterBoundarySwipe: (Int) -> Unit,
+  onChapterBoundaryTurn: (Int, String, String, Float, Float) -> Unit,
   onTapZone: (String) -> Unit,
   onEInkRefresh: () -> Unit,
   onTextSelected: (String, Float, Float, Float) -> Unit,
   onSelectionCleared: () -> Unit,
   onHighlightTapped: (String) -> Unit,
   onPagePreviewsReady: (String) -> Unit,
+  onMiniCarouselSelectPage: (Int) -> Unit,
+  onMiniCarouselDismiss: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
   val latestInterceptResource by rememberUpdatedState(onInterceptResource)
+  val latestWebViewEvent by rememberUpdatedState(onWebViewEvent)
   val latestInterceptLink by rememberUpdatedState(onInterceptLink)
   val latestPositionChanged by rememberUpdatedState(onPositionChanged)
   val latestChapterEnd by rememberUpdatedState(onChapterEnd)
   val latestChapterBoundarySwipe by rememberUpdatedState(onChapterBoundarySwipe)
+  val latestChapterBoundaryTurn by rememberUpdatedState(onChapterBoundaryTurn)
   val latestTapZone by rememberUpdatedState(onTapZone)
   val latestEInkRefresh by rememberUpdatedState(onEInkRefresh)
   val latestTextSelected by rememberUpdatedState(onTextSelected)
   val latestSelectionCleared by rememberUpdatedState(onSelectionCleared)
   val latestHighlightTapped by rememberUpdatedState(onHighlightTapped)
   val latestPagePreviewsReady by rememberUpdatedState(onPagePreviewsReady)
+  val latestMiniCarouselSelect by rememberUpdatedState(onMiniCarouselSelectPage)
+  val latestMiniCarouselDismiss by rememberUpdatedState(onMiniCarouselDismiss)
 
   AndroidView(
     modifier = modifier.testTag("epub_webview"),
     factory = { ctx ->
       val appCtx = ctx.applicationContext
       ReaderWebView(ctx).apply {
+        setBackgroundColor(readerBgArgb)
         settings.javaScriptEnabled = true
         settings.domStorageEnabled = false
         settings.allowFileAccess = false
         settings.allowContentAccess = false
+        settings.loadsImagesAutomatically = true
+        settings.blockNetworkImage = false
         settings.builtInZoomControls = false
         settings.displayZoomControls = false
         settings.defaultTextEncodingName = "UTF-8"
@@ -1248,6 +1430,25 @@ private fun EpubWebView(
             @JavascriptInterface
             fun onChapterBoundarySwipe(direction: Int) {
               post { latestChapterBoundarySwipe(direction) }
+            }
+
+            @JavascriptInterface
+            fun onChapterBoundaryTurn(
+              direction: Int,
+              fromLeftHtml: String,
+              fromRightHtml: String,
+              startProgress: Float,
+              fingerYFraction: Float,
+            ) {
+              post {
+                latestChapterBoundaryTurn(
+                  direction,
+                  fromLeftHtml,
+                  fromRightHtml,
+                  startProgress,
+                  fingerYFraction,
+                )
+              }
             }
 
             @JavascriptInterface
@@ -1279,9 +1480,32 @@ private fun EpubWebView(
             fun onPagePreviewsReady(jsonArray: String) {
               post { latestPagePreviewsReady(jsonArray) }
             }
+
+            @JavascriptInterface
+            fun onMiniCarouselSelectPage(pageIndex: Int) {
+              post { latestMiniCarouselSelect(pageIndex) }
+            }
+
+            @JavascriptInterface
+            fun onMiniCarouselDismiss() {
+              post { latestMiniCarouselDismiss() }
+            }
           },
           "BiblitecaBridge",
         )
+
+        webChromeClient =
+          object : WebChromeClient() {
+            override fun onConsoleMessage(consoleMessage: ConsoleMessage?): Boolean {
+              if (consoleMessage != null) {
+                val lvl = consoleMessage.messageLevel()
+                if (lvl == ConsoleMessage.MessageLevel.ERROR || lvl == ConsoleMessage.MessageLevel.WARNING) {
+                  latestWebViewEvent("JS[$lvl]: ${consoleMessage.message()} (@${consoleMessage.lineNumber()})")
+                }
+              }
+              return super.onConsoleMessage(consoleMessage)
+            }
+          }
 
         webViewClient =
           object : WebViewClient() {
@@ -1290,13 +1514,50 @@ private fun EpubWebView(
               request: WebResourceRequest?,
             ): WebResourceResponse? {
               val uri = request?.url ?: return null
-              return resolveEpubWebResource(
-                scheme = uri.scheme,
-                host = uri.host,
-                encodedPath = uri.encodedPath ?: uri.path,
-                readResource = { path -> latestInterceptResource(path) },
-                readFont = { fontName -> readBundledReaderFontBytes(appCtx, fontName) },
-              )
+              val response =
+                resolveEpubWebResource(
+                  scheme = uri.scheme,
+                  host = uri.host,
+                  encodedPath = uri.encodedPath ?: uri.path,
+                  readResource = { path -> latestInterceptResource(path) },
+                  readFont = { fontName -> readBundledReaderFontBytes(appCtx, fontName) },
+                  readDocument = { gen, docPath ->
+                    val cached = docCache[gen]
+                    if (cached != null &&
+                      EpubParser.normalizeHref(docPath).equals(cached.first, ignoreCase = true)
+                    ) {
+                      cached.second
+                    } else {
+                      null
+                    }
+                  },
+                )
+              if (response != null && response.statusCode >= 400) {
+                latestWebViewEvent("RES ${response.statusCode}: $uri")
+              }
+              return response
+            }
+
+            override fun onReceivedHttpError(
+              view: WebView?,
+              request: WebResourceRequest?,
+              errorResponse: WebResourceResponse?,
+            ) {
+              super.onReceivedHttpError(view, request, errorResponse)
+              if (request != null && errorResponse != null) {
+                latestWebViewEvent("HTTP ${errorResponse.statusCode}: ${request.url}")
+              }
+            }
+
+            override fun onReceivedError(
+              view: WebView?,
+              request: WebResourceRequest?,
+              error: WebResourceError?,
+            ) {
+              super.onReceivedError(view, request, error)
+              if (request != null && error != null) {
+                latestWebViewEvent("ERR ${error.errorCode} (${error.description}): ${request.url}")
+              }
             }
 
             override fun shouldOverrideUrlLoading(
@@ -1307,9 +1568,22 @@ private fun EpubWebView(
               if (uri.host == EpubHtmlRenderer.VIRTUAL_HOST) {
                 val rawPath = uri.path.orEmpty().removePrefix("/")
                 val decodedPath =
-                  runCatching { URLDecoder.decode(rawPath, StandardCharsets.UTF_8.name()) }
-                    .getOrDefault(rawPath)
-                val relative = decodedPath + (uri.fragment?.let { "#$it" }.orEmpty())
+                  runCatching {
+                    URLDecoder.decode(rawPath.replace("+", "%2B"), StandardCharsets.UTF_8.name())
+                  }.getOrDefault(rawPath)
+                val strippedDocPath =
+                  when {
+                    decodedPath.startsWith(EpubHtmlRenderer.VIRTUAL_DOC_PREFIX) -> {
+                      val afterPrefix = decodedPath.removePrefix(EpubHtmlRenderer.VIRTUAL_DOC_PREFIX)
+                      val slashIdx = afterPrefix.indexOf('/')
+                      if (slashIdx >= 0) afterPrefix.substring(slashIdx + 1) else afterPrefix
+                    }
+                    decodedPath.startsWith(EpubHtmlRenderer.VIRTUAL_ENTRY_PREFIX) -> {
+                      decodedPath.removePrefix(EpubHtmlRenderer.VIRTUAL_ENTRY_PREFIX)
+                    }
+                    else -> decodedPath
+                  }
+                val relative = strippedDocPath + (uri.fragment?.let { "#$it" }.orEmpty())
                 return latestInterceptLink(relative)
               }
               return true
@@ -1320,9 +1594,13 @@ private fun EpubWebView(
       }
     },
     update = { webView ->
+      webView.setBackgroundColor(readerBgArgb)
       if (generation != lastRenderedGen) {
         onRenderedGen(generation)
-        webView.loadDataWithBaseURL(baseUrl, html, "text/html", "UTF-8", null)
+        val normalizedHref = EpubParser.normalizeHref(chapterHref).ifBlank { "chapter.xhtml" }
+        docCache[generation] = normalizedHref to html.toByteArray(StandardCharsets.UTF_8)
+        docCache.keys.filter { it < generation - 3 }.forEach { docCache.remove(it) }
+        webView.loadUrl(EpubHtmlRenderer.buildDocumentUrl(generation, normalizedHref))
       }
     },
   )
@@ -1330,10 +1608,11 @@ private fun EpubWebView(
 
 /**
  * Resolves WebView requests for the offline EPUB reader:
- * - Allows `data:`, `about:`, and `blob:` URIs (required by Chromium WebView's
- *   `loadDataWithBaseURL` HTML document load and inline base64 EPUB assets).
+ * - Allows `data:`, `about:`, and `blob:` URIs (inline assets and internal browser state).
  * - Serves bundled reader `.ttf` fonts from [EpubHtmlRenderer.VIRTUAL_FONT_PREFIX].
- * - Serves EPUB-internal resources from the virtual host [EpubHtmlRenderer.VIRTUAL_HOST].
+ * - Serves rendered chapter HTML from [EpubHtmlRenderer.VIRTUAL_DOC_PREFIX] and relative EPUB
+ *   subresources (CSS, images, fonts) resolved against the chapter path.
+ * - Serves larger EPUB ZIP binary entries directly from [EpubHtmlRenderer.VIRTUAL_ENTRY_PREFIX].
  * - Blocks all external network/file requests with HTTP 404.
  */
 internal fun resolveEpubWebResource(
@@ -1342,6 +1621,7 @@ internal fun resolveEpubWebResource(
   encodedPath: String?,
   readResource: (String) -> ByteArray?,
   readFont: (String) -> ByteArray? = { null },
+  readDocument: (Int, String) -> ByteArray? = { _, _ -> null },
 ): WebResourceResponse? {
   val normalizedScheme = scheme?.lowercase()
   if (normalizedScheme == "data" || normalizedScheme == "about" || normalizedScheme == "blob") {
@@ -1359,17 +1639,19 @@ internal fun resolveEpubWebResource(
   }
   val rawPath = encodedPath.orEmpty().removePrefix("/")
   val decodedPath =
-    runCatching { URLDecoder.decode(rawPath, StandardCharsets.UTF_8.name()) }.getOrDefault(rawPath)
+    runCatching { URLDecoder.decode(rawPath.replace("+", "%2B"), StandardCharsets.UTF_8.name()) }
+      .getOrDefault(rawPath)
+  val corsHeaders = mapOf("Access-Control-Allow-Origin" to "*", "Cache-Control" to "max-age=3600")
   if (decodedPath.startsWith(EpubHtmlRenderer.VIRTUAL_FONT_PREFIX)) {
     val fontFileName = decodedPath.removePrefix(EpubHtmlRenderer.VIRTUAL_FONT_PREFIX)
     val fontBytes = readFont(fontFileName)
     return if (fontBytes != null) {
       WebResourceResponse(
         "font/ttf",
-        "UTF-8",
+        null,
         200,
         "OK",
-        mapOf("Access-Control-Allow-Origin" to "*"),
+        corsHeaders,
         ByteArrayInputStream(fontBytes),
       )
     } else {
@@ -1383,7 +1665,45 @@ internal fun resolveEpubWebResource(
       )
     }
   }
-  val bytes = readResource(decodedPath) ?: readResource(rawPath)
+
+  val epubLookupPath: String
+  val rawLookupPath: String
+  if (decodedPath.startsWith(EpubHtmlRenderer.VIRTUAL_DOC_PREFIX)) {
+    val afterPrefix = decodedPath.removePrefix(EpubHtmlRenderer.VIRTUAL_DOC_PREFIX)
+    val slashIdx = afterPrefix.indexOf('/')
+    if (slashIdx > 0) {
+      val gen = afterPrefix.substring(0, slashIdx).toIntOrNull()
+      val restPath = afterPrefix.substring(slashIdx + 1)
+      if (gen != null) {
+        val docBytes = readDocument(gen, restPath)
+        if (docBytes != null) {
+          return WebResourceResponse(
+            "text/html",
+            "UTF-8",
+            200,
+            "OK",
+            mapOf("Access-Control-Allow-Origin" to "*", "Cache-Control" to "no-store"),
+            ByteArrayInputStream(docBytes),
+          )
+        }
+      }
+      epubLookupPath = restPath
+      val rawAfterPrefix = rawPath.removePrefix(EpubHtmlRenderer.VIRTUAL_DOC_PREFIX)
+      rawLookupPath =
+        if (rawAfterPrefix.contains('/')) rawAfterPrefix.substringAfter('/') else rawAfterPrefix
+    } else {
+      epubLookupPath = decodedPath
+      rawLookupPath = rawPath
+    }
+  } else if (decodedPath.startsWith(EpubHtmlRenderer.VIRTUAL_ENTRY_PREFIX)) {
+    epubLookupPath = decodedPath.removePrefix(EpubHtmlRenderer.VIRTUAL_ENTRY_PREFIX)
+    rawLookupPath = rawPath.removePrefix(EpubHtmlRenderer.VIRTUAL_ENTRY_PREFIX)
+  } else {
+    epubLookupPath = decodedPath
+    rawLookupPath = rawPath
+  }
+
+  val bytes = readResource(epubLookupPath) ?: readResource(rawLookupPath)
   if (bytes == null) {
     return WebResourceResponse(
       "text/plain",
@@ -1394,12 +1714,18 @@ internal fun resolveEpubWebResource(
       ByteArrayInputStream(ByteArray(0)),
     )
   }
+  val mimeType = EpubParser.sniffImageMimeType(bytes, epubLookupPath)
+  val isTextual =
+    mimeType.startsWith("text/") ||
+      mimeType == "application/xhtml+xml" ||
+      mimeType == "application/javascript" ||
+      mimeType == "image/svg+xml"
   return WebResourceResponse(
-    EpubParser.guessMimeType(decodedPath),
-    "UTF-8",
+    mimeType,
+    if (isTextual) "UTF-8" else null,
     200,
     "OK",
-    emptyMap(),
+    corsHeaders,
     ByteArrayInputStream(bytes),
   )
 }

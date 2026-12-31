@@ -201,6 +201,7 @@ class EpubReaderViewModel(
   private var lastSavedPosition: ReaderPosition? = null
   private var lastPersistedSettings: ReaderSettings? = null
   private var pendingSearchQuote: String? = null
+  private var pendingEntryTurn: CrossChapterEntryTurn? = null
   private var searchJob: Job? = null
 
   private var footerSingular: String = "Queda 1 página en el capítulo"
@@ -374,10 +375,36 @@ class EpubReaderViewModel(
 
   fun readResourceBytes(path: String): ByteArray? = parsedEpub?.readResourceBytes(path)
 
+  fun getEpubImageDiagnosticsSummary(): String {
+    val state = _uiState.value
+    val epub = parsedEpub
+    val sb = StringBuilder()
+    sb.appendLine("Book: ${state.book?.title.orEmpty()}")
+    sb.appendLine("Spine: ${state.currentSpineIndex}/${state.spineItems.size}")
+    sb.appendLine("Href: ${state.currentHref}")
+    sb.appendLine("Pages: ${state.currentPageIndex + 1}/${state.totalPagesInChapter}")
+    sb.appendLine("Font: ${state.settings.fontFamily.key}")
+    if (epub == null) {
+      sb.appendLine("EPUB handle: null")
+    } else {
+      val (total, sample) = epub.listImageEntryNames(20)
+      sb.appendLine("EPUB image entries: $total")
+      sample.forEach { sb.appendLine("  - $it") }
+    }
+    return sb.toString().trimEnd()
+  }
+
+  override fun onCleared() {
+    parsedEpub?.close()
+    parsedEpub = null
+    super.onCleared()
+  }
+
   fun navigateToSpine(spineIndex: Int, anchor: String? = null) {
     val parsed = parsedEpub ?: return
     val clamped = spineIndex.coerceIn(0, parsed.metadata.spineItems.lastIndex)
     pendingSearchQuote = null
+    pendingEntryTurn = null
     _uiState.update {
       it.copy(
         currentSpineIndex = clamped,
@@ -632,7 +659,10 @@ class EpubReaderViewModel(
     return true
   }
 
-  fun goPreviousChapter(openAtLastPage: Boolean = true) {
+  fun goPreviousChapter(
+    openAtLastPage: Boolean = true,
+    entryTurn: CrossChapterEntryTurn? = null,
+  ) {
     val state = _uiState.value
     val idx = state.currentSpineIndex
     if (idx <= 0) return
@@ -640,6 +670,8 @@ class EpubReaderViewModel(
     val isPaged = state.settings.navigationMode == ReaderNavigationMode.PAGED
     val startPage = if (openAtLastPage && isPaged) -1 else 0
     pendingSearchQuote = null
+    pendingEntryTurn =
+      if (openAtLastPage && isPaged && !state.eInkMode) entryTurn else null
     _uiState.update {
       it.copy(
         currentSpineIndex = targetSpine,
@@ -653,11 +685,25 @@ class EpubReaderViewModel(
     persistPosition(targetSpine, 0, startPage.coerceAtLeast(0), null)
   }
 
-  fun goNextChapter() {
+  fun goNextChapter(entryTurn: CrossChapterEntryTurn? = null) {
     val state = _uiState.value
-    if (state.currentSpineIndex < state.spineItems.lastIndex) {
-      navigateToSpine(state.currentSpineIndex + 1)
+    if (state.currentSpineIndex >= state.spineItems.lastIndex) return
+    val targetSpine = state.currentSpineIndex + 1
+    val isPaged = state.settings.navigationMode == ReaderNavigationMode.PAGED
+    pendingSearchQuote = null
+    pendingEntryTurn =
+      if (isPaged && !state.eInkMode) entryTurn else null
+    _uiState.update {
+      it.copy(
+        currentSpineIndex = targetSpine,
+        currentAnchor = null,
+        currentScrollY = 0,
+        currentPageIndex = 0,
+        pagePreviews = emptyList(),
+      )
     }
+    renderCurrentChapter(preserveOffset = false)
+    persistPosition(targetSpine, 0, 0, null)
   }
 
   fun onPositionChanged(scrollY: Int, pageIndex: Int, totalPages: Int) {
@@ -730,24 +776,33 @@ class EpubReaderViewModel(
     val chapterHighlights = state.highlights.filter { it.spineIndex == state.currentSpineIndex }
     val searchQuote = pendingSearchQuote
     pendingSearchQuote = null
+    val entryTurn = pendingEntryTurn
+    pendingEntryTurn = null
     val rendered =
-      EpubHtmlRenderer.renderChapterHtml(
-        rawXhtml = rawHtml,
-        settings = state.settings,
-        initialAnchor = state.currentAnchor,
-        initialScrollY = if (preserveOffset) state.currentScrollY else 0,
-        initialPageIndex = if (preserveOffset) state.currentPageIndex else 0,
-        isTwoPageSpread = state.isTwoPageSpreadActive,
-        eInkMode = state.eInkMode,
-        highlights = chapterHighlights,
-        bookProgressPercent = state.displayProgressPercent,
-        footerPagesLeftSingular = footerSingular,
-        footerPagesLeftPlural = footerPlural,
-        footerLastPageLabel = footerLast,
-        initialSearchQuote = searchQuote,
-        topSafeInsetDp = state.topSafeInsetDp,
-        bottomSafeInsetDp = state.bottomSafeInsetDp,
-      )
+      parsed.withResourceSession { resourceLookup ->
+        EpubHtmlRenderer.renderChapterHtml(
+          rawXhtml = rawHtml,
+          settings = state.settings,
+          initialAnchor = state.currentAnchor,
+          initialScrollY = if (preserveOffset) state.currentScrollY else 0,
+          initialPageIndex = if (preserveOffset) state.currentPageIndex else 0,
+          isTwoPageSpread = state.isTwoPageSpreadActive,
+          eInkMode = state.eInkMode,
+          highlights = chapterHighlights,
+          bookProgressPercent = state.displayProgressPercent,
+          footerPagesLeftSingular = footerSingular,
+          footerPagesLeftPlural = footerPlural,
+          footerLastPageLabel = footerLast,
+          initialSearchQuote = searchQuote,
+          topSafeInsetDp = state.topSafeInsetDp,
+          bottomSafeInsetDp = state.bottomSafeInsetDp,
+          chapterHref = item.href,
+          resourceResolver = resourceLookup,
+          hasPrevChapter = state.currentSpineIndex > 0,
+          hasNextChapter = state.currentSpineIndex < state.spineItems.lastIndex,
+          entryTurn = entryTurn,
+        )
+      }
     _uiState.update {
       it.copy(
         currentHref = item.href,

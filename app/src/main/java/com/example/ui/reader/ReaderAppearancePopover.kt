@@ -140,6 +140,7 @@ fun ReaderAppearancePopover(
           ) {
             val fontOrder =
               listOf(
+                ReaderFontFamily.LITERATA to R.string.reader_font_short_literata,
                 ReaderFontFamily.PUBLISHER to R.string.reader_font_short_original,
                 ReaderFontFamily.SANS_SERIF to R.string.reader_font_short_sans,
                 ReaderFontFamily.SERIF to R.string.reader_font_short_lora,

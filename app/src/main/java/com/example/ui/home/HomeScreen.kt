@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -18,12 +19,14 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.PauseCircle
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material3.Button
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -62,6 +65,7 @@ import com.example.ui.components.formatLocalDate
 fun HomeScreen(
   viewModel: HomeViewModel,
   onBookClick: (Long) -> Unit,
+  onContinueReading: (Long) -> Unit,
   onAddBookClick: () -> Unit,
   onSettingsClick: () -> Unit,
   modifier: Modifier = Modifier,
@@ -183,7 +187,11 @@ fun HomeScreen(
         }
       } else {
         items(state.currentlyReading, key = { "reading_${it.book.id}" }) { item ->
-          HomeReadingBookCard(item = item, onClick = { onBookClick(item.book.id) })
+          HomeReadingBookCard(
+            item = item,
+            onClick = { onBookClick(item.book.id) },
+            onContinueReading = { onContinueReading(item.book.id) },
+          )
         }
       }
 
@@ -350,6 +358,7 @@ private fun SummaryStatCard(
 private fun HomeReadingBookCard(
   item: BookWithProgress,
   onClick: () -> Unit,
+  onContinueReading: () -> Unit,
 ) {
   ElevatedCard(
     modifier =
@@ -409,6 +418,29 @@ private fun HomeReadingBookCard(
           maxLines = 1,
           overflow = TextOverflow.Ellipsis,
         )
+        if (!item.book.epubLocalPath.isNullOrBlank()) {
+          Spacer(Modifier.height(2.dp))
+          Button(
+            onClick = onContinueReading,
+            shape = RoundedCornerShape(50),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+            modifier =
+              Modifier.heightIn(min = 48.dp)
+                .testTag("home_continue_reading_${item.book.id}"),
+          ) {
+            Icon(
+              imageVector = Icons.AutoMirrored.Filled.MenuBook,
+              contentDescription = null,
+              modifier = Modifier.size(18.dp),
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(
+              text = stringResource(R.string.action_keep_reading),
+              style = MaterialTheme.typography.labelLarge,
+              maxLines = 1,
+            )
+          }
+        }
       }
     }
   }

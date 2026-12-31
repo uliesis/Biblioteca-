@@ -230,6 +230,9 @@ fun BiblitecaAppRoot(container: AppContainer) {
                 HomeScreen(
                   viewModel = homeVm,
                   onBookClick = { id -> navController.navigate(Routes.bookDetail(id)) },
+                  onContinueReading = { id ->
+                    navController.navigate(Routes.epubReader(id, null, null))
+                  },
                   onAddBookClick = { navController.navigate(Routes.OPEN_LIBRARY) },
                   onSettingsClick = { navController.navigate(Routes.SETTINGS) },
                 )

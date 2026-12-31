@@ -19,6 +19,7 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.domain.model.ReaderFontFamily
 
+private val ReaderLiterataFontFamily = FontFamily(Font(R.font.literata, FontWeight.Normal))
 private val ReaderLoraFontFamily = FontFamily(Font(R.font.lora, FontWeight.Normal))
 private val ReaderMerriweatherFontFamily = FontFamily(Font(R.font.merriweather, FontWeight.Normal))
 private val ReaderInterFontFamily = FontFamily(Font(R.font.inter, FontWeight.Normal))
@@ -27,6 +28,7 @@ private val ReaderJetBrainsMonoFontFamily =
 
 fun ReaderFontFamily.toComposeFontFamily(): FontFamily =
   when (this) {
+    ReaderFontFamily.LITERATA -> ReaderLiterataFontFamily
     ReaderFontFamily.SERIF -> ReaderLoraFontFamily
     ReaderFontFamily.LITERARY -> ReaderMerriweatherFontFamily
     ReaderFontFamily.SANS_SERIF -> ReaderInterFontFamily
@@ -37,6 +39,7 @@ fun ReaderFontFamily.toComposeFontFamily(): FontFamily =
 fun readBundledReaderFontBytes(context: Context, fontFileName: String): ByteArray? {
   val resId =
     when (fontFileName.lowercase()) {
+      "literata.ttf" -> R.font.literata
       "lora.ttf" -> R.font.lora
       "merriweather.ttf" -> R.font.merriweather
       "inter.ttf" -> R.font.inter
@@ -62,6 +65,7 @@ fun ReaderFontFamilySelector(
     ReaderFontFamily.entries.forEach { family ->
       val label =
         when (family) {
+          ReaderFontFamily.LITERATA -> stringResource(R.string.reader_font_literata)
           ReaderFontFamily.SERIF -> stringResource(R.string.reader_font_serif)
           ReaderFontFamily.LITERARY -> stringResource(R.string.reader_font_literary)
           ReaderFontFamily.SANS_SERIF -> stringResource(R.string.reader_font_sans)

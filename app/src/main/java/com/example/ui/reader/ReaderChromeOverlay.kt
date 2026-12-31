@@ -30,6 +30,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.FormatListBulleted
+import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
@@ -39,6 +40,7 @@ import androidx.compose.material.icons.outlined.Bookmarks
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.EditNote
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -103,6 +105,7 @@ fun ReaderTopChromeBar(
   onToggleAaPopover: () -> Unit,
   onOpenNavigationTab: (Int) -> Unit,
   onToggleChapterDone: () -> Unit,
+  onOpenDiagnostics: () -> Unit = {},
 ) {
   val eInkMode = LocalEInkMode.current
   var moreMenuExpanded by remember { mutableStateOf(false) }
@@ -219,6 +222,15 @@ fun ReaderTopChromeBar(
                   onOpenNavigationTab(2)
                 },
                 modifier = Modifier.testTag("reader_notes_menu_button"),
+              )
+              DropdownMenuItem(
+                text = { Text(stringResource(R.string.reader_image_diagnostics)) },
+                leadingIcon = { Icon(Icons.Outlined.Info, contentDescription = null) },
+                onClick = {
+                  moreMenuExpanded = false
+                  onOpenDiagnostics()
+                },
+                modifier = Modifier.testTag("reader_diagnostics_button"),
               )
             }
           }
@@ -503,20 +515,61 @@ fun ReaderNavigationSheet(
 
       when (selectedTab) {
         0 -> {
-          LazyColumn(modifier = Modifier.fillMaxWidth()) {
+          val activeTocIndex =
+            remember(state.tocEntries, state.spineItems, state.currentSpineIndex) {
+              if (state.tocEntries.isNotEmpty()) {
+                val exact = state.tocEntries.indexOfFirst { it.spineIndex == state.currentSpineIndex }
+                if (exact >= 0) exact
+                else state.tocEntries.indexOfLast { it.spineIndex <= state.currentSpineIndex }
+              } else {
+                state.spineItems.indexOfFirst { it.spineIndex == state.currentSpineIndex }
+              }
+            }
+          val tocListState = rememberLazyListState()
+          LaunchedEffect(selectedTab, activeTocIndex) {
+            if (selectedTab == 0 && activeTocIndex >= 0) {
+              tocListState.scrollToItem(index = (activeTocIndex - 2).coerceAtLeast(0))
+            }
+          }
+
+          LazyColumn(
+            state = tocListState,
+            modifier = Modifier.fillMaxWidth().testTag("reader_toc_list"),
+          ) {
             if (state.tocEntries.isNotEmpty()) {
-              items(state.tocEntries, key = { "${it.order}_${it.href}_${it.anchor}" }) { entry ->
-                val isCurrent = entry.spineIndex == state.currentSpineIndex
+              itemsIndexed(
+                state.tocEntries,
+                key = { _, entry -> "${entry.order}_${entry.href}_${entry.anchor}" },
+              ) { index, entry ->
+                val isCurrent = index == activeTocIndex
                 val isDone =
                   state.bookChapters.any { it.epubSpineIndex == entry.spineIndex && it.isDone }
                 Row(
                   modifier =
                     Modifier.fillMaxWidth()
+                      .then(
+                        if (isCurrent) {
+                          Modifier.background(
+                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                          )
+                        } else {
+                          Modifier
+                        }
+                      )
                       .clickable { onSelectToc(entry.spineIndex, entry.anchor) }
-                      .padding(horizontal = 20.dp, vertical = 14.dp),
+                      .padding(horizontal = 20.dp, vertical = 14.dp)
+                      .testTag(if (isCurrent) "reader_toc_current_row" else "reader_toc_row_$index"),
                   verticalAlignment = Alignment.CenterVertically,
                   horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
+                  if (isCurrent) {
+                    Icon(
+                      Icons.AutoMirrored.Filled.MenuBook,
+                      contentDescription = stringResource(R.string.chapters_current_badge),
+                      tint = MaterialTheme.colorScheme.primary,
+                      modifier = Modifier.size(18.dp),
+                    )
+                  }
                   Text(
                     text = entry.title,
                     style = MaterialTheme.typography.bodyLarge,
@@ -539,15 +592,34 @@ fun ReaderNavigationSheet(
                 }
               }
             } else {
-              items(state.spineItems, key = { it.spineIndex }) { spine ->
-                val isCurrent = spine.spineIndex == state.currentSpineIndex
+              itemsIndexed(state.spineItems, key = { _, spine -> spine.spineIndex }) { index, spine ->
+                val isCurrent = index == activeTocIndex
                 Row(
                   modifier =
                     Modifier.fillMaxWidth()
+                      .then(
+                        if (isCurrent) {
+                          Modifier.background(
+                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                          )
+                        } else {
+                          Modifier
+                        }
+                      )
                       .clickable { onSelectToc(spine.spineIndex, null) }
-                      .padding(horizontal = 20.dp, vertical = 14.dp),
+                      .padding(horizontal = 20.dp, vertical = 14.dp)
+                      .testTag(if (isCurrent) "reader_toc_current_row" else "reader_toc_row_$index"),
                   verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
+                  if (isCurrent) {
+                    Icon(
+                      Icons.AutoMirrored.Filled.MenuBook,
+                      contentDescription = stringResource(R.string.chapters_current_badge),
+                      tint = MaterialTheme.colorScheme.primary,
+                      modifier = Modifier.size(18.dp),
+                    )
+                  }
                   Text(
                     text = spine.title,
                     style = MaterialTheme.typography.bodyLarge,
@@ -555,6 +627,7 @@ fun ReaderNavigationSheet(
                     color =
                       if (isCurrent) MaterialTheme.colorScheme.primary
                       else MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f),
                   )
                 }
               }

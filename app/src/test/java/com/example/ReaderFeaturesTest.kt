@@ -165,10 +165,12 @@ class ReaderFeaturesTest {
         bookProgressPercent = 42,
       )
     assertTrue(portraitPaged.contains("var isSpread = false;"))
-    assertTrue(portraitPaged.contains("sheet-mirror-inner"))
+    assertTrue(portraitPaged.contains("slide-sheet-inner"))
+    assertTrue(portraitPaged.contains("slide-edge-shadow"))
+    assertTrue(portraitPaged.contains("mountSlideShell"))
     assertTrue(portraitPaged.contains("#curl-overlay"))
     assertTrue(portraitPaged.contains("renderPaperFold"))
-    assertTrue(portraitPaged.contains("clipRectHalfPlane"))
+    assertTrue(portraitPaged.contains("translate3d("))
     assertTrue(portraitPaged.contains("display: flow-root !important;"))
     assertTrue(portraitPaged.contains("'boundary'"))
     assertTrue(portraitPaged.contains("'busy'"))
@@ -439,5 +441,298 @@ class ReaderFeaturesTest {
     assertEquals("«Solo un pasaje destacado.»\n\n— Dune", quoteOnly)
     assertFalse(quoteOnly.contains("Nota:"))
     assertFalse(quoteOnly.contains("·"))
+  }
+
+  @Test
+  fun `EPUB images normalize SVG wrappers, collapse relative paths, and detect image MIME types`() {
+    assertEquals(
+      "OEBPS/Images/cap22.jpg",
+      com.example.data.epub.EpubParser.normalizeHref("OEBPS/Text/../Images/cap22.jpg"),
+    )
+    assertEquals("image/jpeg", com.example.data.epub.EpubParser.guessMimeType("Images/foto+1.jpg"))
+    assertEquals("image/webp", com.example.data.epub.EpubParser.guessMimeType("Images/pic.webp"))
+    assertEquals("image/avif", com.example.data.epub.EpubParser.guessMimeType("Images/pic.avif"))
+
+    val svgXhtml =
+      """
+      <html><body>
+        <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 600 900">
+          <image width="600" height="900" xlink:href="../Images/cover.jpg"/>
+        </svg>
+      </body></html>
+      """.trimIndent()
+    val html =
+      EpubHtmlRenderer.renderChapterHtml(
+        rawXhtml = svgXhtml,
+        settings = ReaderSettings(navigationMode = ReaderNavigationMode.PAGED),
+        initialAnchor = null,
+        initialScrollY = 0,
+        initialPageIndex = 0,
+        isTwoPageSpread = true,
+      )
+    assertTrue(html.contains("<img src=\"../Images/cover.jpg\" class=\"epub-svg-img\">"))
+    assertTrue(html.contains("slide-sheet"))
+    assertTrue(html.contains("slide-edge-shadow"))
+    assertTrue(html.contains("window.biblitecaSetMiniCarousel"))
+  }
+
+  @Test
+  fun `resolveCurrentChapterIndex focuses saved EPUB spine or first unfinished chapter`() {
+    val chapters =
+      listOf(
+        com.example.data.local.Chapter(id = 1, bookId = 1, position = 1, title = "Cap 1", isDone = true, epubSpineIndex = 1),
+        com.example.data.local.Chapter(id = 2, bookId = 1, position = 2, title = "Cap 2", isDone = true, epubSpineIndex = 3),
+        com.example.data.local.Chapter(id = 3, bookId = 1, position = 3, title = "Cap 3", isDone = false, epubSpineIndex = 5),
+        com.example.data.local.Chapter(id = 4, bookId = 1, position = 4, title = "Cap 4", isDone = false, epubSpineIndex = 7),
+      )
+    // Exact EPUB spine match
+    assertEquals(
+      3,
+      com.example.ui.bookdetail.resolveCurrentChapterIndex(
+        chapters,
+        com.example.domain.model.ReaderPosition(spineIndex = 7, scrollOffsetY = 0, pageIndex = 2).serialize(),
+      ),
+    )
+    // Fallback to first unfinished chapter when no saved position exists
+    assertEquals(2, com.example.ui.bookdetail.resolveCurrentChapterIndex(chapters, null))
+  }
+
+  @Test
+  fun `renderChapterHtml inlines EPUB images from relative paths svg picture object and css urls`() {
+    val pngBytes =
+      byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x00)
+    val jpgBytes = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte(), 0x00, 0x10)
+    val webpBytes = "RIFF\u0000\u0000\u0000\u0000WEBP".toByteArray(Charsets.US_ASCII)
+
+    assertEquals("image/png", com.example.data.epub.EpubParser.sniffImageMimeType(pngBytes, "Images/wrong.jpg"))
+    assertEquals("image/jpeg", com.example.data.epub.EpubParser.sniffImageMimeType(jpgBytes, "Images/noext"))
+    assertEquals("image/webp", com.example.data.epub.EpubParser.sniffImageMimeType(webpBytes, "Images/pic.img"))
+
+    val fakeZip: (String) -> Pair<String, ByteArray>? = { path ->
+      when (path) {
+        "OEBPS/Images/cover.jpg" -> "OEBPS/Images/cover.jpg" to jpgBytes
+        "OEBPS/Images/ornament.png" -> "OEBPS/Images/ornament.png" to pngBytes
+        "OEBPS/Images/banner.webp" -> "OEBPS/Images/banner.webp" to webpBytes
+        "OEBPS/Images/diagram.img" -> "OEBPS/Images/diagram.img" to pngBytes
+        else -> null
+      }
+    }
+
+    val xhtml =
+      """
+      <html>
+        <head><style>.orn { background-image: url('../Images/ornament.png'); }</style></head>
+        <body>
+          <svg:svg viewBox="0 0 100 100"><svg:image xlink:href="../Images/cover.jpg"/></svg:svg>
+          <picture>
+            <source srcset="../Images/banner.webp 2x"/>
+            <img loading="lazy" alt="Banner"/>
+          </picture>
+          <object type="image/png" data="../Images/diagram.img">Diagram</object>
+          <img data-src="../Images/ornament.png" width="100%" height="100%"/>
+          <div style="background: url(../Images/cover.jpg) no-repeat"></div>
+        </body>
+      </html>
+      """.trimIndent()
+
+    val html =
+      EpubHtmlRenderer.renderChapterHtml(
+        rawXhtml = xhtml,
+        settings = ReaderSettings(navigationMode = ReaderNavigationMode.PAGED),
+        initialAnchor = null,
+        initialScrollY = 0,
+        initialPageIndex = 0,
+        chapterHref = "OEBPS/Text/ch1.xhtml",
+        resourceResolver = fakeZip,
+      )
+
+    assertTrue(html.contains("data:image/jpeg;base64,"))
+    assertTrue(html.contains("data:image/png;base64,"))
+    assertTrue(html.contains("data:image/webp;base64,"))
+    assertTrue(!html.contains("loading=\"lazy\""))
+    assertTrue(!html.contains("srcset="))
+    assertTrue(!html.contains("width=\"100%\""))
+    assertTrue(!html.contains("height=\"100%\""))
+    assertTrue(html.contains("url(data:image/png;base64,"))
+    assertTrue(html.contains("url(data:image/jpeg;base64,"))
+    assertTrue(html.contains("img.decode"))
+  }
+
+  @Test
+  fun `renderChapterHtml configures backward and forward cross-chapter entry folds and respects E-Ink mode`() {
+    val backTurn =
+      com.example.ui.reader.CrossChapterEntryTurn(
+        direction = -1,
+        fromLeftHtml = "<div><p>Inicio Cap 2</p><script>alert(1)</script></div>",
+        fromRightHtml = "<div><p>Derecha Cap 2</p></div>",
+        startProgress = 0.35f,
+        fingerYFraction = 0.72f,
+      )
+    val spreadBackHtml =
+      EpubHtmlRenderer.renderChapterHtml(
+        rawXhtml = "<html><body><p>Final Cap 1</p></body></html>",
+        settings = ReaderSettings(navigationMode = ReaderNavigationMode.PAGED),
+        initialAnchor = null,
+        initialScrollY = 0,
+        initialPageIndex = -1,
+        isTwoPageSpread = true,
+        eInkMode = false,
+        hasPrevChapter = true,
+        hasNextChapter = true,
+        entryTurn = backTurn,
+      )
+    assertTrue(spreadBackHtml.contains("id=\"curl-overlay\" style=\"display:block;"))
+    assertTrue(spreadBackHtml.contains("id=\"entry-under-left\""))
+    assertTrue(spreadBackHtml.contains("id=\"entry-under-right\""))
+    assertTrue(spreadBackHtml.contains("Inicio Cap 2"))
+    assertTrue(!spreadBackHtml.contains("alert(1)"))
+    assertTrue(spreadBackHtml.contains("var hasPrevChapter = true;"))
+    assertTrue(spreadBackHtml.contains("var hasNextChapter = true;"))
+    assertTrue(spreadBackHtml.contains("var entryTurnPending = true;"))
+    assertTrue(spreadBackHtml.contains("var entryTurnDirection = -1;"))
+    assertTrue(spreadBackHtml.contains("var entryStartProgress = 0.35;"))
+    assertTrue(spreadBackHtml.contains("function startEntryBackwardTurn("))
+    assertTrue(spreadBackHtml.contains("function beginBoundaryBackwardDragOverlay("))
+
+    val forwardTurn =
+      com.example.ui.reader.CrossChapterEntryTurn(
+        direction = 1,
+        fromLeftHtml = "<div><p>Final Cap 1</p></div>",
+        fromRightHtml = "<div><p>Derecha Final Cap 1</p></div>",
+        startProgress = 0.42f,
+        fingerYFraction = 0.65f,
+      )
+    val forwardHtml =
+      EpubHtmlRenderer.renderChapterHtml(
+        rawXhtml = "<html><body><p>Inicio Cap 2</p></body></html>",
+        settings = ReaderSettings(navigationMode = ReaderNavigationMode.PAGED),
+        initialAnchor = null,
+        initialScrollY = 0,
+        initialPageIndex = 0,
+        isTwoPageSpread = true,
+        eInkMode = false,
+        hasPrevChapter = true,
+        hasNextChapter = true,
+        entryTurn = forwardTurn,
+      )
+    assertTrue(forwardHtml.contains("id=\"curl-overlay\" style=\"display:block;"))
+    assertTrue(forwardHtml.contains("Final Cap 1"))
+    assertTrue(forwardHtml.contains("var entryTurnPending = true;"))
+    assertTrue(forwardHtml.contains("var entryTurnDirection = 1;"))
+    assertTrue(forwardHtml.contains("function startEntryForwardTurn("))
+    assertTrue(forwardHtml.contains("function beginBoundaryForwardDragOverlay("))
+
+    val eInkHtml =
+      EpubHtmlRenderer.renderChapterHtml(
+        rawXhtml = "<html><body><p>Final Cap 1</p></body></html>",
+        settings = ReaderSettings(navigationMode = ReaderNavigationMode.PAGED),
+        initialAnchor = null,
+        initialScrollY = 0,
+        initialPageIndex = -1,
+        isTwoPageSpread = false,
+        eInkMode = true,
+        hasPrevChapter = true,
+        hasNextChapter = true,
+        entryTurn = forwardTurn,
+      )
+    assertTrue(eInkHtml.contains("var entryTurnPending = false;"))
+    assertTrue(eInkHtml.contains("<div id=\"curl-overlay\"></div>"))
+  }
+
+  @Test
+  fun `renderChapterHtml serves large images via virtual entry URLs and handles self-closing XHTML head tags`() {
+    val largeJpg =
+      ByteArray(90 * 1024).apply {
+        this[0] = 0xFF.toByte()
+        this[1] = 0xD8.toByte()
+        this[2] = 0xFF.toByte()
+        this[3] = 0xE0.toByte()
+      }
+    val svgWrapperBytes =
+      """<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 800 1200"><image width="800" height="1200" xlink:href="../Images/hi_res.jpg"/></svg>"""
+        .toByteArray(Charsets.UTF_8)
+
+    val fakeZip: (String) -> Pair<String, ByteArray>? = { path ->
+      when (path) {
+        "OEBPS/Images/hi_res.jpg" -> "OEBPS/Images/hi_res.jpg" to largeJpg
+        "OEBPS/Images/cover_wrap.svg" -> "OEBPS/Images/cover_wrap.svg" to svgWrapperBytes
+        else -> null
+      }
+    }
+
+    val xhtml =
+      """
+      <?xml version="1.0" encoding="utf-8"?>
+      <html>
+        <head>
+          <title/>
+          <script src="unused.js"/>
+          <style/>
+        </head>
+        <body>
+          <p>Texto visible</p>
+          <img src="../Images/hi_res.jpg"/>
+          <img src="../Images/cover_wrap.svg"/>
+        </body>
+      </html>
+      """.trimIndent()
+
+    val html =
+      EpubHtmlRenderer.renderChapterHtml(
+        rawXhtml = xhtml,
+        settings = ReaderSettings(navigationMode = ReaderNavigationMode.PAGED),
+        initialAnchor = null,
+        initialScrollY = 0,
+        initialPageIndex = 0,
+        chapterHref = "OEBPS/Text/cap2.xhtml",
+        resourceResolver = fakeZip,
+      )
+
+    val expectedUrl = EpubHtmlRenderer.buildEntryAssetUrl("OEBPS/Images/hi_res.jpg")
+    assertTrue(html.contains("Texto visible"))
+    assertTrue(html.contains(expectedUrl))
+    assertFalse(html.contains("cover_wrap.svg"))
+    assertEquals(
+      "https://bibliteca-epub.local/__bibliteca_doc__/4/OEBPS/Text/cap2.xhtml",
+      EpubHtmlRenderer.buildDocumentUrl(4, "OEBPS/Text/cap2.xhtml"),
+    )
+  }
+
+  @Test
+  fun `Literata is default reader font, asset URLs keep slashes, SVG with background rect unwraps, and diagnostics helper is exposed`() {
+    val defaults = ReaderSettings()
+    assertEquals(com.example.domain.model.ReaderFontFamily.LITERATA, defaults.fontFamily)
+    assertEquals(
+      com.example.domain.model.ReaderFontFamily.LITERATA,
+      com.example.domain.model.ReaderFontFamily.fromKey(null),
+    )
+
+    assertEquals(
+      "https://bibliteca-epub.local/__bibliteca_entry__/OEBPS/Images/cover%201.jpg",
+      EpubHtmlRenderer.buildEntryAssetUrl("OEBPS/Images/cover 1.jpg"),
+    )
+
+    val svgWithRectXhtml =
+      """
+      <html><body>
+        <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 600 900">
+          <rect width="600" height="900" fill="#ffffff"/>
+          <image width="600" height="900" xlink:href="../Images/portada.jpg"/>
+        </svg>
+      </body></html>
+      """.trimIndent()
+    val html =
+      EpubHtmlRenderer.renderChapterHtml(
+        rawXhtml = svgWithRectXhtml,
+        settings = defaults,
+        initialAnchor = null,
+        initialScrollY = 0,
+        initialPageIndex = 0,
+      )
+    assertTrue(html.contains("BiblitecaLiterata"))
+    assertTrue(html.contains("${EpubHtmlRenderer.VIRTUAL_FONT_PREFIX}literata.ttf"))
+    assertTrue(html.contains("<img src=\"../Images/portada.jpg\" class=\"epub-svg-img\">"))
+    assertTrue(html.contains("window.biblitecaGetImageDiagnostics"))
+    assertTrue(html.contains("transform: none !important;"))
   }
 }
