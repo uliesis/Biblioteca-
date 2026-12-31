@@ -244,7 +244,7 @@ class ReaderFeaturesTest {
   }
 
   @Test
-  fun `paged mode uses native viewport scrollLeft without permanent perspective on page-stage and includes tap zones`() {
+  fun `paged mode uses column-free vertical line-snapped page slicing without permanent perspective and includes tap zones`() {
     val sampleHtml = "<html><body><h1>Cap 1</h1><p>Contenido de prueba.</p></body></html>"
     val html =
       EpubHtmlRenderer.renderChapterHtml(
@@ -260,9 +260,12 @@ class ReaderFeaturesTest {
         isTwoPageSpread = false,
       )
 
-    // Native viewport scrollLeft avoids GPU max-texture blanking on long chapters
-    assertTrue(html.contains("viewport.scrollLeft = Math.max(0, pageIdx * pageWidth);"))
-    assertFalse(html.contains("container.style.transform = 'translateX"))
+    // Column-free vertical slicing avoids Android WebView CSS multi-column blank-page bugs
+    assertTrue(html.contains("computePageSlices"))
+    assertTrue(html.contains("winEl.scrollTop = Math.max(0, Math.floor(s.start));"))
+    assertFalse(html.contains("column-width"))
+    assertFalse(html.contains("columnWidth"))
+    assertFalse(html.contains("column-fill"))
     val stageRule = html.substringAfter("#page-stage {").substringBefore("}")
     assertFalse(stageRule.contains("perspective:"))
 

@@ -177,9 +177,12 @@ fun EpubReaderScreen(
   val showSystemBars = showChrome || showNavigationSheet || showSettingsSheet
 
   // Toggle immersive full-screen system bars cleanly without resizing the WebView
-  LaunchedEffect(showSystemBars) {
+  LaunchedEffect(showSystemBars, state.settings.theme, eInkMode) {
     val window = context.findActivity()?.window ?: return@LaunchedEffect
     val controller = WindowCompat.getInsetsController(window, window.decorView)
+    val isLightSurface = if (eInkMode) true else state.settings.theme != ReaderTheme.DARK
+    controller.isAppearanceLightStatusBars = isLightSurface
+    controller.isAppearanceLightNavigationBars = isLightSurface
     controller.systemBarsBehavior =
       WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
     if (showSystemBars) {

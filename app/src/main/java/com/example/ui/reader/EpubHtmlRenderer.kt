@@ -7,9 +7,9 @@ import com.example.domain.model.ReaderTheme
 import org.jsoup.Jsoup
 
 /**
- * Wraps raw EPUB XHTML content with readable CSS, custom offline fonts, theme colors,
- * single/two-page spread pagination using native viewport scrollLeft (preventing GPU texture
- * blanking on long chapters), realistic 3D page-turn animations, touch swipe & tap-zone
+ * Wraps raw EPUB XHTML content with readable CSS, offline bundled fonts, theme colors,
+ * column-free vertical line-snapped pagination (completely avoiding Android WebView CSS
+ * multi-column rendering bugs), realistic 3D page-turn animations, touch swipe & tap-zone
  * navigation, and scroll/anchor hooks.
  */
 object EpubHtmlRenderer {
@@ -143,43 +143,71 @@ object EpubHtmlRenderer {
         html, body {
           margin: 0 !important;
           padding: 0 !important;
-          width: 100vw !important;
-          height: 100vh !important;
+          width: 100% !important;
+          height: 100% !important;
           overflow: hidden !important;
           touch-action: none;
           -webkit-user-select: none;
           user-select: none;
         }
         #page-stage {
-          position: relative;
-          width: 100vw;
-          height: 100vh;
+          position: fixed;
+          inset: 0;
+          width: 100%;
+          height: 100%;
           overflow: hidden;
           background-color: $bgColor;
         }
-        #reader-viewport {
+        #paged-spread {
           position: relative;
           width: 100%;
           height: 100%;
-          overflow-x: hidden;
-          overflow-y: hidden;
+          overflow: hidden;
         }
-        #reader-track {
-          position: relative;
-          min-width: 100%;
-          height: 100%;
-        }
-        #reader-content, .page-clone-content {
+        .page-slot {
           position: absolute;
           top: 0;
-          left: 0;
+          bottom: 0;
+          overflow: hidden;
           box-sizing: border-box;
-          height: 100vh;
-          padding: 28px ${marginPx}px 32px ${marginPx}px;
-          column-gap: ${marginPx * 2}px;
-          -webkit-column-gap: ${marginPx * 2}px;
-          column-fill: auto;
-          -webkit-column-fill: auto;
+          padding-top: 28px;
+          padding-bottom: 32px;
+          background-color: $bgColor;
+        }
+        #page-left-slot {
+          left: 0;
+          width: ${if (effectiveSpread) "50%" else "100%"};
+        }
+        #page-right-slot {
+          display: ${if (effectiveSpread) "block" else "none"};
+          left: 50%;
+          width: 50%;
+        }
+        .page-window {
+          position: relative;
+          width: 100%;
+          height: 100%;
+          overflow: hidden;
+        }
+        #reader-content, #reader-content-right, .page-clone-content {
+          position: relative;
+          display: block;
+          width: 100%;
+          height: auto !important;
+          min-height: 0 !important;
+          box-sizing: border-box;
+          margin: 0 !important;
+          padding: 0 ${marginPx}px 0 ${marginPx}px !important;
+        }
+        #reader-content *, #reader-content-right *, .page-clone-content * {
+          max-width: 100% !important;
+          box-sizing: border-box !important;
+          page-break-before: auto !important;
+          break-before: auto !important;
+          page-break-after: auto !important;
+          break-after: auto !important;
+          page-break-inside: auto !important;
+          break-inside: auto !important;
         }
         #spine-crease {
           display: ${if (effectiveSpread) "block" else "none"};
@@ -284,12 +312,12 @@ object EpubHtmlRenderer {
           margin: 0 !important;
           padding: 0 !important;
         }
+        #page-right-slot, #spine-crease, #flip-overlay {
+          display: none;
+        }
         #reader-content {
           box-sizing: border-box;
           padding: 28px ${marginPx}px 68px ${marginPx}px;
-        }
-        #spine-crease, #flip-overlay {
-          display: none;
         }
         """.trimIndent()
       }
@@ -324,7 +352,6 @@ object EpubHtmlRenderer {
             $elementFontRule
             margin-top: 1.1em;
             margin-bottom: 0.5em;
-            break-after: avoid;
           }
           p {
             margin: 0 0 0.85em 0;
@@ -337,7 +364,7 @@ object EpubHtmlRenderer {
           }
           img, svg, figure {
             max-width: 100% !important;
-            max-height: 82vh !important;
+            max-height: 75vh !important;
             height: auto !important;
             display: block;
             margin: 12px auto;
@@ -352,9 +379,16 @@ object EpubHtmlRenderer {
       </head>
       <body>
         <div id="page-stage">
-          <div id="reader-viewport">
-            <div id="reader-track">
-              <div id="reader-content">$bodyContent</div>
+          <div id="paged-spread">
+            <div id="page-left-slot" class="page-slot">
+              <div id="page-left-window" class="page-window">
+                <div id="reader-content">$bodyContent</div>
+              </div>
+            </div>
+            <div id="page-right-slot" class="page-slot">
+              <div id="page-right-window" class="page-window">
+                <div id="reader-content-right"></div>
+              </div>
             </div>
           </div>
           <div id="spine-crease"></div>
@@ -365,11 +399,14 @@ object EpubHtmlRenderer {
             var isPaged = $isPaged;
             var isSpread = $effectiveSpread;
             var isEInk = $eInkMode;
-            var marginPx = $marginPx;
+            var TOP_PAD = 28;
+            var BOTTOM_PAD = 32;
             var currentPage = $initialPageIndex;
             var totalPages = 1;
             var pageWidth = Math.max(1, window.innerWidth || document.documentElement.clientWidth || 1);
+            var maxPageHeight = Math.max(120, (window.innerHeight || 600) - TOP_PAD - BOTTOM_PAD);
             var stepPages = isSpread ? 2 : 1;
+            var pageSlices = [{ start: 0, end: maxPageHeight }];
             var chapterEndReported = false;
             var isAnimating = false;
             var pagedInitRetries = 0;
@@ -399,22 +436,159 @@ object EpubHtmlRenderer {
               return clamped;
             }
 
+            function collectLineBands(container) {
+              var baseTop = container.getBoundingClientRect().top;
+              var rawBands = [];
+
+              // 1. Visual line boxes from every non-empty text node
+              if (document.createTreeWalker && document.createRange) {
+                var range = document.createRange();
+                var walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT, null);
+                var node;
+                while ((node = walker.nextNode())) {
+                  if (!node.nodeValue || !node.nodeValue.trim()) continue;
+                  range.selectNodeContents(node);
+                  var rects = range.getClientRects();
+                  for (var i = 0; i < rects.length; i++) {
+                    var r = rects[i];
+                    if (r.height > 0.5 && r.width > 0.5) {
+                      rawBands.push({ top: r.top - baseTop, bottom: r.bottom - baseTop });
+                    }
+                  }
+                }
+              }
+
+              // 2. Atomic media / horizontal rule blocks so images are never sliced
+              var media = container.querySelectorAll('img, svg, hr, video, canvas');
+              for (var m = 0; m < media.length; m++) {
+                var mr = media[m].getBoundingClientRect();
+                if (mr.height > 0.5 && mr.width > 0.5) {
+                  rawBands.push({ top: mr.top - baseTop, bottom: mr.bottom - baseTop });
+                }
+              }
+
+              if (rawBands.length === 0) return [];
+
+              rawBands.sort(function(a, b) {
+                return (a.top - b.top) || (a.bottom - b.bottom);
+              });
+
+              var merged = [rawBands[0]];
+              for (var j = 1; j < rawBands.length; j++) {
+                var prev = merged[merged.length - 1];
+                var cur = rawBands[j];
+                if (cur.top < prev.bottom - 1.5) {
+                  if (cur.bottom > prev.bottom) prev.bottom = cur.bottom;
+                } else {
+                  merged.push(cur);
+                }
+              }
+              return merged;
+            }
+
+            function computePageSlices(container, pageH) {
+              var totalH = Math.ceil(container.scrollHeight);
+              if (totalH <= pageH) {
+                return [{ start: 0, end: Math.max(1, totalH) }];
+              }
+
+              var bands = collectLineBands(container);
+              if (bands.length === 0) {
+                var fallback = [];
+                for (var y = 0; y < totalH; y += pageH) {
+                  fallback.push({ start: y, end: Math.min(totalH, y + pageH) });
+                }
+                return fallback;
+              }
+
+              var slices = [];
+              var curStart = 0;
+              var lastSafeBottom = 0;
+
+              for (var i = 0; i < bands.length; i++) {
+                var b = bands[i];
+                if (b.bottom <= curStart + 0.5) continue;
+
+                // Skip empty leading whitespace taller than a full page so page 1 is never blank
+                if (lastSafeBottom <= curStart + 4 && b.top - curStart > pageH * 0.75) {
+                  curStart = Math.max(0, Math.floor(b.top) - 4);
+                  lastSafeBottom = curStart;
+                }
+
+                if (b.bottom - curStart <= pageH) {
+                  lastSafeBottom = Math.max(lastSafeBottom, b.bottom);
+                } else {
+                  if (lastSafeBottom > curStart + 6) {
+                    var cutY = (b.top > lastSafeBottom)
+                      ? Math.floor((lastSafeBottom + b.top) / 2)
+                      : Math.floor(lastSafeBottom);
+                    if (cutY <= curStart) cutY = Math.floor(lastSafeBottom);
+                    slices.push({ start: curStart, end: cutY });
+                    curStart = cutY;
+                    lastSafeBottom = curStart;
+                  }
+
+                  // Handle a single atomic band taller than one full page
+                  while (b.bottom - curStart > pageH) {
+                    var nextCut = Math.floor(curStart + pageH);
+                    slices.push({ start: curStart, end: nextCut });
+                    curStart = nextCut;
+                    lastSafeBottom = curStart;
+                  }
+                  if (b.bottom > curStart) {
+                    lastSafeBottom = Math.max(lastSafeBottom, b.bottom);
+                  }
+                }
+              }
+
+              if (lastSafeBottom > curStart + 2) {
+                slices.push({
+                  start: curStart,
+                  end: Math.min(totalH, Math.ceil(lastSafeBottom + 6))
+                });
+              }
+
+              if (slices.length === 0) {
+                slices.push({ start: 0, end: Math.max(1, Math.min(totalH, pageH)) });
+              }
+              return slices;
+            }
+
+            function applySliceToWindow(winEl, pageIdx) {
+              if (!winEl) return;
+              if (pageIdx < 0 || pageIdx >= pageSlices.length) {
+                winEl.style.visibility = 'hidden';
+                winEl.style.height = '1px';
+                winEl.scrollTop = 0;
+                return;
+              }
+              var s = pageSlices[pageIdx];
+              var sliceH = Math.max(1, Math.min(maxPageHeight, Math.ceil(s.end - s.start)));
+              winEl.style.visibility = 'visible';
+              winEl.style.height = sliceH + 'px';
+              winEl.scrollTop = Math.max(0, Math.floor(s.start));
+            }
+
             function applyLiveOffset(pageIdx) {
-              var viewport = document.getElementById('reader-viewport');
-              if (viewport) {
-                viewport.scrollLeft = Math.max(0, pageIdx * pageWidth);
+              var leftWin = document.getElementById('page-left-window');
+              applySliceToWindow(leftWin, pageIdx);
+              if (isSpread) {
+                var rightWin = document.getElementById('page-right-window');
+                applySliceToWindow(rightWin, pageIdx + 1);
               }
             }
 
             function setupPaged() {
-              var viewport = document.getElementById('reader-viewport');
-              var track = document.getElementById('reader-track');
+              var stage = document.getElementById('page-stage');
+              var leftSlot = document.getElementById('page-left-slot');
+              var rightSlot = document.getElementById('page-right-slot');
+              var leftWin = document.getElementById('page-left-window');
               var container = document.getElementById('reader-content');
-              if (!viewport || !track || !container) return;
+              if (!stage || !leftSlot || !leftWin || !container) return;
 
               var vw = Math.floor(window.innerWidth || document.documentElement.clientWidth || 0);
               var vh = Math.floor(window.innerHeight || document.documentElement.clientHeight || 0);
-              if (vw < 20 || vh < 20) {
+              if (vw < 20 || vh < 40) {
                 if (pagedInitRetries < 25) {
                   pagedInitRetries++;
                   setTimeout(setupPaged, 60);
@@ -425,24 +599,33 @@ object EpubHtmlRenderer {
 
               pageWidth = isSpread ? Math.floor(vw / 2) : vw;
               stepPages = isSpread ? 2 : 1;
-              var contentBoxWidth = isSpread ? (pageWidth * 2) : pageWidth;
-              var colWidth = Math.max(80, pageWidth - marginPx * 2);
+              maxPageHeight = Math.max(120, vh - TOP_PAD - BOTTOM_PAD);
 
-              container.style.width = contentBoxWidth + 'px';
-              container.style.height = vh + 'px';
-              container.style.padding = '28px ' + marginPx + 'px 32px ' + marginPx + 'px';
-              container.style.columnWidth = colWidth + 'px';
-              container.style.webkitColumnWidth = colWidth + 'px';
-              container.style.columnCount = isSpread ? '2' : '1';
-              container.style.webkitColumnCount = isSpread ? '2' : '1';
-              container.style.columnGap = (marginPx * 2) + 'px';
-              container.style.webkitColumnGap = (marginPx * 2) + 'px';
+              leftSlot.style.width = pageWidth + 'px';
+              if (rightSlot) {
+                rightSlot.style.display = isSpread ? 'block' : 'none';
+                rightSlot.style.left = pageWidth + 'px';
+                rightSlot.style.width = pageWidth + 'px';
+              }
 
-              var rawScrollWidth = Math.max(contentBoxWidth, container.scrollWidth);
-              totalPages = Math.max(1, Math.ceil((rawScrollWidth - 2) / pageWidth));
-              var slotPages = isSpread ? (Math.ceil(totalPages / 2) * 2) : totalPages;
-              track.style.width = (slotPages * pageWidth) + 'px';
-              track.style.height = vh + 'px';
+              // Reset bottom padding and scrollTop before measuring clean vertical bands
+              container.style.paddingBottom = '0px';
+              leftWin.style.height = maxPageHeight + 'px';
+              leftWin.scrollTop = 0;
+
+              pageSlices = computePageSlices(container, maxPageHeight);
+              totalPages = Math.max(1, pageSlices.length);
+
+              // Add trailing slack so scrollTop never clamps early on the final short page
+              container.style.paddingBottom = (maxPageHeight + 40) + 'px';
+
+              if (isSpread) {
+                var rightContainer = document.getElementById('reader-content-right');
+                if (rightContainer) {
+                  rightContainer.innerHTML = container.innerHTML;
+                  rightContainer.style.paddingBottom = (maxPageHeight + 40) + 'px';
+                }
+              }
 
               currentPage = clampSpreadPage(currentPage);
               applyLiveOffset(currentPage);
@@ -458,38 +641,42 @@ object EpubHtmlRenderer {
               clip.style.width = pageWidth + 'px';
               clip.style.height = '100%';
               clip.style.overflow = 'hidden';
+              clip.style.boxSizing = 'border-box';
+              clip.style.paddingTop = TOP_PAD + 'px';
+              clip.style.paddingBottom = BOTTOM_PAD + 'px';
               clip.style.backgroundColor = '$bgColor';
 
-              if (pageIdx < 0 || pageIdx >= totalPages) {
+              if (pageIdx < 0 || pageIdx >= pageSlices.length) {
                 return clip;
               }
+
+              var s = pageSlices[pageIdx];
+              var sliceH = Math.max(1, Math.min(maxPageHeight, Math.ceil(s.end - s.start)));
+
+              var win = document.createElement('div');
+              win.style.position = 'relative';
+              win.style.width = '100%';
+              win.style.height = sliceH + 'px';
+              win.style.overflow = 'hidden';
 
               var src = document.getElementById('reader-content');
               var clone = src.cloneNode(true);
               clone.removeAttribute('id');
               clone.className = 'page-clone-content';
               clone.style.position = 'absolute';
-              clone.style.top = '0px';
-              clone.style.left = '-' + (pageIdx * pageWidth) + 'px';
-              clone.style.width = src.style.width;
-              clone.style.height = src.style.height;
-              clone.style.padding = src.style.padding;
-              clone.style.columnWidth = src.style.columnWidth;
-              clone.style.webkitColumnWidth = src.style.webkitColumnWidth;
-              clone.style.columnCount = src.style.columnCount;
-              clone.style.webkitColumnCount = src.style.webkitColumnCount;
-              clone.style.columnGap = src.style.columnGap;
-              clone.style.webkitColumnGap = src.style.webkitColumnGap;
-              clone.style.transition = 'none';
+              clone.style.top = '-' + Math.floor(s.start) + 'px';
+              clone.style.left = '0px';
+              clone.style.width = '100%';
+              clone.style.paddingBottom = '0px';
+              win.appendChild(clone);
 
               if (mirrored) {
                 var mirrorWrap = document.createElement('div');
                 mirrorWrap.className = 'sheet-mirror-inner';
-                mirrorWrap.style.position = 'relative';
-                mirrorWrap.appendChild(clone);
+                mirrorWrap.appendChild(win);
                 clip.appendChild(mirrorWrap);
               } else {
-                clip.appendChild(clone);
+                clip.appendChild(win);
               }
               return clip;
             }
@@ -772,9 +959,13 @@ object EpubHtmlRenderer {
               if (el) {
                 if (isPaged) {
                   var container = document.getElementById('reader-content');
-                  var rect = el.getBoundingClientRect();
-                  var containerLeft = container.getBoundingClientRect().left;
-                  var targetPage = Math.max(0, Math.floor((rect.left - containerLeft) / pageWidth));
+                  var targetY = el.getBoundingClientRect().top - container.getBoundingClientRect().top;
+                  var targetPage = 0;
+                  for (var i = 0; i < pageSlices.length; i++) {
+                    if (targetY >= pageSlices[i].start - 4) {
+                      targetPage = i;
+                    }
+                  }
                   currentPage = clampSpreadPage(targetPage);
                   applyLiveOffset(currentPage);
                   reportProgress(0, currentPage, totalPages);
